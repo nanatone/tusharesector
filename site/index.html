@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#142f41">
+  <title>A 股盘后看板</title>
+  <link rel="stylesheet" href="dashboard.css">
+  <script defer src="dashboard.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="./">A 股盘后看板</a>
+      <div class="refresh-area">
+        <span id="refresh-status" role="status">正在读取快照</span>
+        <button id="refresh" type="button">刷新数据</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <noscript><p>启用 JavaScript 后可查看市场和板块数据。</p></noscript>
+    <p id="load-error" role="alert" hidden>暂时无法加载数据，请点击刷新数据重试。</p>
+    <div id="dashboard" hidden>
+      <section aria-labelledby="market-title">
+        <div class="section-heading">
+          <h1 id="market-title">市场总览</h1>
+          <div class="period"><span>交易日</span> <time id="market-date"></time></div>
+        </div>
+        <div class="market-cards">
+          <div class="metric">
+            <div class="metric-label">上涨占比</div>
+            <strong id="market-share"></strong>
+            <span class="metric-unit">有日线报价的 A 股</span>
+          </div>
+          <div class="metric">
+            <div class="metric-label">上涨 / 下跌 / 平盘</div>
+            <strong class="breadth-values"><span id="market-up" class="up"></span><span id="market-down" class="down"></span><span id="market-flat"></span></strong>
+            <span class="metric-unit">家</span>
+          </div>
+          <div class="metric">
+            <div class="metric-label">A 股成交额</div>
+            <strong id="market-turnover"></strong>
+            <span class="metric-unit">亿元</span>
+          </div>
+        </div>
+
+        <div class="panel chart-panel">
+          <div class="section-heading">
+            <h2>近 20 个交易日</h2>
+            <div class="switcher" role="group" aria-label="图表指标">
+              <button type="button" data-metric="breadth" aria-pressed="true">上涨占比</button>
+              <button type="button" data-metric="turnover" aria-pressed="false">成交额</button>
+            </div>
+          </div>
+          <div class="chart-readout" id="chart-readout"></div>
+          <div class="chart">
+            <div class="chart-scale" aria-hidden="true"><span id="scale-max"></span><span id="scale-mid"></span><span>0</span></div>
+            <div class="chart-points" id="chart-points" role="group" aria-label="逐日数据"></div>
+          </div>
+          <div class="chart-dates"><time id="first-date"></time><time id="last-date"></time></div>
+        </div>
+      </section>
+
+      <section class="panel board-panel" aria-labelledby="board-title">
+        <div class="section-heading">
+          <h2 id="board-title">板块领涨</h2>
+          <div class="period"><span>截至</span> <time id="board-date"></time></div>
+        </div>
+        <div class="board-controls">
+          <div class="switcher" role="group" aria-label="板块分类">
+            <button type="button" data-category="行业" aria-pressed="true">行业</button>
+            <button type="button" data-category="概念" aria-pressed="false">概念</button>
+            <button type="button" data-category="题材" aria-pressed="false">题材</button>
+          </div>
+          <div class="switcher" role="group" aria-label="榜单周期">
+            <button type="button" data-window="20" aria-pressed="true">20 日排名</button>
+            <button type="button" data-window="5" aria-pressed="false">5 日排名</button>
+          </div>
+        </div>
+        <table aria-label="板块累计涨幅榜">
+          <thead><tr><th scope="col">板块</th><th scope="col">20 日涨幅</th><th scope="col">5 日涨幅</th><th scope="col">上涨天数</th></tr></thead>
+          <tbody id="board-rows"></tbody>
+        </table>
+        <p class="method">区间涨幅按日复合。榜单仅收录有完整 20 日数据的板块。</p>
+      </section>
+      <footer class="sources">数据来自 <a href="https://tushare.pro/">Tushare</a> 的 A 股日线和东方财富板块、题材接口。</footer>
+    </div>
+  </main>
+</body>
+</html>

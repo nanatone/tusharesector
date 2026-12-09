@@ -1,0 +1,74 @@
+name: Update A-share closing dashboard
+
+on:
+  schedule:
+    - cron: '47 10 * * 1-5' # 18:47 Beijing time
+    - cron: '13 13 * * 1-5' # 21:13 Beijing time, catch late data
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'scripts/**'
+      - 'tests/**'
+      - '.github/workflows/update-pages.yml'
+
+permissions: {}
+
+concurrency:
+  group: tusharesector-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      pages: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Test snapshot calculations
+        run: python -m unittest discover -s tests -v
+      - name: Fetch last 20 sessions
+        id: fetch
+        if: github.event_name != 'push' || hashFiles('site/data/snapshot.json') == ''
+        env:
+          TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            python -u scripts/update.py --force
+          else
+            python -u scripts/update.py
+          fi
+      - name: Commit a complete snapshot
+        if: steps.fetch.outcome == 'success'
+        run: |
+          git add -- site/data/snapshot.json
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update closing dashboard snapshot'
+            git push origin HEAD:main
+          fi
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
