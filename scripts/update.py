@@ -97,14 +97,14 @@ def build_snapshot(days, history):
         if not coverage or any(len(rows) < coverage * 0.8 for rows in daily):
             raise ValueError(f"{category}板块的近 {WINDOW} 个交易日数据覆盖不足")
         common_codes = set(daily[0]).intersection(*daily[1:])
+        if len(common_codes) < coverage * 0.8:
+            raise ValueError(f"{category}近 {WINDOW} 日可比板块覆盖不足，完整序列仅 {len(common_codes)} 个")
         rows = []
         for code in common_codes:
             name = daily[-1][code][0]
             changes = [on_day[code][1] for on_day in daily]
             rows.append({"name": name, "return20": cumulative_return(changes),
                          "return5": cumulative_return(changes[-5:]), "up_days": sum(value > 0 for value in changes)})
-        if not rows:
-            raise ValueError(f"{category}板块缺少可比的 {WINDOW} 日序列")
         sectors[category] = {f"by{window}": sorted(rows, key=lambda row: (-row[f"return{window}"], row["name"]))[:15]
                              for window in (20, 5)}
     return {"trade_date": market[-1]["date"], "market": market, "sectors": sectors}

@@ -45,3 +45,8 @@ class UpdateTests(unittest.TestCase):
         history[days[0]][1]["行业"] = {}
         with self.assertRaisesRegex(ValueError, "覆盖不足"):
             build_snapshot(days, history)
+        for day in days:
+            rotating = {f"{day}-{j}": (f"轮换板块{j}", 2) for j in range(5)}
+            history[day][1]["行业"] = {"稳定": ("稳定板块", 1), **rotating}
+        with self.assertRaisesRegex(ValueError, "可比板块覆盖不足"):
+            build_snapshot(days, history)

@@ -40,8 +40,9 @@ jobs:
         if: github.event_name != 'push' || hashFiles('site/data/snapshot.json') == ''
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
+          FORCE_REFRESH: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '13 13 * * 1-5' }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+          if [ "$FORCE_REFRESH" = "true" ]; then
             python -u scripts/update.py --force
           else
             python -u scripts/update.py

@@ -22,6 +22,6 @@ python -m http.server 8000 --directory site
 
 ## GitHub 发布
 
-仓库的 Pages 发布源选择 GitHub Actions，仓库 Secret 保存 `TUSHARE_TOKEN`。北京时间周一至周五 18:47 检查更新，21:13 再检查一次。交易日历负责识别节假日。手动运行 Actions 可重取最近已收盘交易日。
+仓库的 Pages 发布源选择 GitHub Actions，仓库 Secret 保存 `TUSHARE_TOKEN`。北京时间周一至周五 18:47 检查更新，21:13 重取一次以纳入晚到或修订的数据。交易日历负责确定最近已收盘的交易日。手动运行 Actions 也可重取该交易日。
 
 只有通过日期和覆盖核对的快照才会替换线上版本。页面显示数据交易日，打开时及每两分钟检查是否有新快照。调度和发布状态可在 Actions 中查看。
