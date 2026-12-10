@@ -4,88 +4,666 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#142f41">
-  <title>A 股盘后看板</title>
+  <title>A 股盘后总控与板块趋势看板</title>
   <link rel="stylesheet" href="dashboard.css">
   <script defer src="dashboard.js"></script>
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="./">A 股盘后看板</a>
+      <div class="brand-group">
+        <a class="brand" href="./">A 股盘后总控看板</a>
+        <span class="trade-pill">交易日 <time id="top-date">—</time></span>
+      </div>
+      <nav class="topnav" aria-label="板块导航">
+        <a href="#sec-control">总控</a>
+        <a href="#sec-market">指数资金</a>
+        <a href="#sec-breadth-margin">NHNL两融</a>
+        <a href="#sec-emotion">情绪连板</a>
+        <a href="#sec-boards">板块趋势</a>
+        <a href="#sec-themes">题材预判</a>
+        <a href="#sec-candidates">隔日候选</a>
+        <a href="#sec-etf">ETF温度计</a>
+        <a href="#sec-valuation">申万估值</a>
+        <a href="#sec-earnings">业绩断层</a>
+      </nav>
       <div class="refresh-area">
         <span id="refresh-status" role="status">正在读取快照</span>
-        <button id="refresh" type="button">刷新数据</button>
+        <a class="dl-btn" id="download-excel" href="data/daily_report.xlsx" download="A股盘后汇总.xlsx" title="下载全量多表合一 Excel 工作簿">汇总 Excel</a>
+        <button id="refresh" type="button">刷新</button>
       </div>
     </div>
   </header>
 
   <main>
-    <noscript><p>启用 JavaScript 后可查看市场和板块数据。</p></noscript>
-    <p id="load-error" role="alert" hidden>暂时无法加载数据，请点击刷新数据重试。</p>
+    <noscript><p>启用 JavaScript 后可查看市场总控、NHNL、两融、情绪周期、板块趋势、隔日候选股、ETF 温度计、申万估值和业绩断层数据。</p></noscript>
+    <p id="load-error" role="alert" hidden>暂时无法加载数据，请点击刷新重试。</p>
+
     <div id="dashboard" hidden>
-      <section aria-labelledby="market-title">
+      <!-- 1. 盘后总控台 -->
+      <section id="sec-control" class="section" aria-labelledby="control-title">
         <div class="section-heading">
-          <h1 id="market-title">市场总览</h1>
-          <div class="period"><span>交易日</span> <time id="market-date"></time></div>
+          <h1 id="control-title">盘后总控台</h1>
+          <div class="period">数据截至 <time id="market-date"></time></div>
         </div>
+
+        <div class="control-grid">
+          <div class="panel control-verdict" id="control-verdict">
+            <div class="verdict-top">
+              <div>
+                <span class="badge badge-lg" id="ctrl-regime">—</span>
+                <span class="badge" id="ctrl-entry">—</span>
+              </div>
+              <div class="verdict-score">环境分 <strong id="ctrl-score">—</strong></div>
+            </div>
+            <div class="verdict-kpi">
+              <div>
+                <span class="metric-label">建议仓位上限</span>
+                <strong class="verdict-exposure" id="ctrl-exposure">—</strong>
+              </div>
+              <div>
+                <span class="metric-label">今日动作</span>
+                <strong class="verdict-action" id="ctrl-action">—</strong>
+              </div>
+            </div>
+            <div class="factor-pills" id="ctrl-factors" aria-label="环境五因子"></div>
+            <ul class="compact-list" id="ctrl-reasons"></ul>
+          </div>
+
+          <div class="panel rhythm-card">
+            <div class="subhead">三层情绪节奏与隔日预期</div>
+            <div class="rhythm-block">
+              <div class="rhythm-row">
+                <span class="rhythm-tag">Layer 1 全市场结构</span>
+                <strong id="l1-label">—</strong>
+                <span class="mono-pill" id="l1-score">—</span>
+                <span class="chip" id="l1-trend">—</span>
+                <span class="chip" id="l1-combo">—</span>
+              </div>
+              <div class="outlook-line" id="l1-outlook"></div>
+            </div>
+            <div class="rhythm-block">
+              <div class="rhythm-row">
+                <span class="rhythm-tag">Layer 2 短线情绪</span>
+                <strong id="l2-label">—</strong>
+                <span class="mono-pill" id="l2-score">—</span>
+                <span class="chip" id="l2-strength">—</span>
+                <span class="badge tone-neutral" id="l2-feedback">—</span>
+              </div>
+              <div class="outlook-line" id="l2-outlook"></div>
+              <div class="leader-inline" id="l2-leaders"></div>
+              <div class="tag-row" id="l2-warnings"></div>
+            </div>
+          </div>
+
+          <div class="panel mainline-card">
+            <div class="subhead">主王者题材与主线共振轴</div>
+            <div id="ctrl-main-theme" class="main-theme-box"></div>
+            <div class="sub-label">低位加速题材（观察备选）</div>
+            <div id="ctrl-watch-themes" class="watch-list"></div>
+            <div class="sub-label">主线共振轴分布</div>
+            <div id="ctrl-axes" class="axis-list"></div>
+          </div>
+        </div>
+
+        <div class="risk-banner" id="ctrl-risks" hidden>
+          <span class="risk-title">风控预警</span>
+          <div class="risk-items" id="ctrl-risk-items"></div>
+        </div>
+
+        <div class="panel style-radar-panel" id="style-radar-panel" hidden>
+          <div class="section-heading">
+            <div class="subhead" style="margin:0">市场风格雷达（科技 vs 非科技 · 盘中结构质量与双线控仓）</div>
+            <div>
+              <span class="badge tone-info" id="sr-judgement">—</span>
+              <span class="period" id="sr-universe" style="margin-left:8px;">—</span>
+            </div>
+          </div>
+          <div class="main-theme-box" id="sr-conclusion" style="margin-bottom:10px;"></div>
+          <div class="style-radar-grid" id="sr-cards"></div>
+        </div>
+      </section>
+
+      <!-- 2. 宽基指数与全市场资金 -->
+      <section id="sec-market" class="section" aria-labelledby="indices-title">
+        <div class="section-heading">
+          <h2 id="indices-title">宽基指数 MA20 趋势与全市场资金</h2>
+          <div class="period"><span>近 5 日状态逐日校验（左→右）</span></div>
+        </div>
+
+        <div class="indices-grid" id="indices-grid"></div>
+
         <div class="market-cards">
           <div class="metric">
-            <div class="metric-label">上涨占比</div>
-            <strong id="market-share"></strong>
-            <span class="metric-unit">有日线报价的 A 股</span>
+            <div class="metric-label">上涨占比 · 涨 / 跌 / 平</div>
+            <strong id="market-share">—</strong>
+            <span class="metric-unit breadth-values">
+              <span id="market-up" class="up"></span> / <span id="market-down" class="down"></span> / <span id="market-flat"></span> 家
+            </span>
           </div>
           <div class="metric">
-            <div class="metric-label">上涨 / 下跌 / 平盘</div>
-            <strong class="breadth-values"><span id="market-up" class="up"></span><span id="market-down" class="down"></span><span id="market-flat"></span></strong>
-            <span class="metric-unit">家</span>
+            <div class="metric-label">全市场成交额</div>
+            <strong id="market-turnover">—</strong>
+            <span class="metric-unit" id="market-turnover-ratio">—</span>
           </div>
           <div class="metric">
-            <div class="metric-label">A 股成交额</div>
-            <strong id="market-turnover"></strong>
-            <span class="metric-unit">亿元</span>
+            <div class="metric-label">涨停 / 跌停 / 炸板（非ST）</div>
+            <strong class="breadth-values">
+              <span id="market-zt" class="up"></span>
+              <span class="sep">/</span>
+              <span id="market-dt" class="down"></span>
+              <span class="sep">/</span>
+              <span id="market-zb"></span>
+            </strong>
+            <span class="metric-unit" id="market-seal-rate">—</span>
+          </div>
+          <div class="metric">
+            <div class="metric-label">大盘主力净流入（东财）</div>
+            <strong id="market-inflow">—</strong>
+            <span class="metric-unit" id="market-inflow-detail">—</span>
           </div>
         </div>
 
         <div class="panel chart-panel">
           <div class="section-heading">
-            <h2>近 20 个交易日</h2>
+            <h3>近 20 个交易日走势</h3>
             <div class="switcher" role="group" aria-label="图表指标">
               <button type="button" data-metric="breadth" aria-pressed="true">上涨占比</button>
               <button type="button" data-metric="turnover" aria-pressed="false">成交额</button>
+              <button type="button" data-metric="limits" aria-pressed="false">涨跌停</button>
+              <button type="button" data-metric="inflow" aria-pressed="false">主力净流入</button>
+              <button type="button" data-metric="l1" aria-pressed="false">L1结构分</button>
             </div>
           </div>
           <div class="chart-readout" id="chart-readout"></div>
-          <div class="chart">
-            <div class="chart-scale" aria-hidden="true"><span id="scale-max"></span><span id="scale-mid"></span><span>0</span></div>
+          <div class="chart" id="chart-box">
+            <div class="chart-scale" aria-hidden="true">
+              <span id="scale-max"></span>
+              <span id="scale-mid"></span>
+              <span id="scale-min">0</span>
+            </div>
             <div class="chart-points" id="chart-points" role="group" aria-label="逐日数据"></div>
           </div>
           <div class="chart-dates"><time id="first-date"></time><time id="last-date"></time></div>
         </div>
       </section>
 
-      <section class="panel board-panel" aria-labelledby="board-title">
+      <!-- 3. 市场广度 (NHNL 250日新高新低) 与 两融净流出风险 -->
+      <section id="sec-breadth-margin" class="section" aria-labelledby="bm-title" hidden>
         <div class="section-heading">
-          <h2 id="board-title">板块领涨</h2>
-          <div class="period"><span>截至</span> <time id="board-date"></time></div>
+          <h2 id="bm-title">市场广度（NHNL 250 日新高新低）与两融风险监控</h2>
+          <div class="period" id="bm-summary">—</div>
         </div>
-        <div class="board-controls">
-          <div class="switcher" role="group" aria-label="板块分类">
-            <button type="button" data-category="行业" aria-pressed="true">行业</button>
-            <button type="button" data-category="概念" aria-pressed="false">概念</button>
-            <button type="button" data-category="题材" aria-pressed="false">题材</button>
+
+        <div class="bm-grid">
+          <div class="panel">
+            <div class="section-heading">
+              <div class="subhead" style="margin:0">NHNL 多周期新高新低（盘中 High/Low 突破口径）</div>
+              <span class="badge tone-neutral" id="nhnl-state">—</span>
+            </div>
+            <div class="mini-grid-3" id="nhnl-kpis"></div>
+            <div class="switcher" role="group" aria-label="NHNL与两融曲线" style="margin: 10px 0 6px;">
+              <button type="button" data-bm-metric="nhnl250" aria-pressed="true">250日NHNL</button>
+              <button type="button" data-bm-metric="nhnl250_hl" aria-pressed="false">250日新高/新低</button>
+              <button type="button" data-bm-metric="nhnl65" aria-pressed="false">65日NHNL</button>
+              <button type="button" data-bm-metric="nhnl20" aria-pressed="false">20日NHNL</button>
+              <button type="button" data-bm-metric="rzye" aria-pressed="false">融资余额</button>
+              <button type="button" data-bm-metric="rz_net" aria-pressed="false">融资净流量</button>
+            </div>
+            <div class="chart-readout" id="bm-chart-readout"></div>
+            <div class="chart chart-sm">
+              <div class="chart-scale" aria-hidden="true">
+                <span id="bm-scale-max"></span>
+                <span id="bm-scale-mid"></span>
+                <span id="bm-scale-min"></span>
+              </div>
+              <div class="chart-points" id="bm-chart-points" role="group" aria-label="NHNL与两融逐日数据"></div>
+            </div>
+            <div class="chart-dates"><time id="bm-first-date"></time><time id="bm-last-date"></time></div>
+            <div class="sub-label">当日创 250 日新高活跃股（非 ST）</div>
+            <div class="watch-list" id="nhnl-top-stocks"></div>
           </div>
-          <div class="switcher" role="group" aria-label="榜单周期">
-            <button type="button" data-window="20" aria-pressed="true">20 日排名</button>
-            <button type="button" data-window="5" aria-pressed="false">5 日排名</button>
+
+          <div class="panel">
+            <div class="section-heading">
+              <div class="subhead" style="margin:0">两融余额与净流出风险仪表盘</div>
+              <div>
+                <span class="badge tone-neutral" id="margin-level">—</span>
+                <span class="mono-pill" id="margin-score">—</span>
+                <span class="chip" id="margin-trend">—</span>
+              </div>
+            </div>
+            <div class="main-theme-box" id="margin-conclusion" style="margin-bottom:10px;"></div>
+            <div class="mini-grid-2" id="margin-kpis"></div>
+            <div class="sub-label">风险分七因子拆解（满分 100）</div>
+            <div class="factor-pills" id="margin-factors"></div>
           </div>
         </div>
-        <table aria-label="板块累计涨幅榜">
-          <thead><tr><th scope="col">板块</th><th scope="col">20 日涨幅</th><th scope="col">5 日涨幅</th><th scope="col">上涨天数</th></tr></thead>
-          <tbody id="board-rows"></tbody>
-        </table>
-        <p class="method">区间涨幅按日复合。榜单仅收录有完整 20 日数据的板块。</p>
+
+        <div class="panel" style="margin-top:12px;">
+          <div class="controls-bar">
+            <div class="switcher" role="group" aria-label="两融个股视图">
+              <button type="button" data-margin-tab="risk" aria-pressed="true">融资净流出高风险股</button>
+              <button type="button" data-margin-tab="inflow" aria-pressed="false">融资净流入强势股</button>
+            </div>
+            <div class="filter-inline">
+              <select id="margin-level-filter" class="select-input" aria-label="风险等级筛选">
+                <option value="all">全部风险等级</option>
+                <option value="高风险">仅看高风险</option>
+                <option value="中高风险">仅看中高风险</option>
+                <option value="中风险">仅看中风险</option>
+              </select>
+              <input type="search" id="margin-search" class="search-input" placeholder="筛选股票/行业/标签…">
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="compact-table" aria-label="两融个股监测表">
+              <thead>
+                <tr>
+                  <th scope="col">股票 / 行业</th>
+                  <th scope="col">风险等级 / 分</th>
+                  <th scope="col">净流出状态 / 价资</th>
+                  <th scope="col">融资余额 / 占流值</th>
+                  <th scope="col">当日 / 5日净流</th>
+                  <th scope="col">20日净流 / 占成交</th>
+                  <th scope="col">20日余额变化 / 天数</th>
+                  <th scope="col">5日 / 20日涨跌</th>
+                  <th scope="col">风险依据 / 标签</th>
+                </tr>
+              </thead>
+              <tbody id="margin-rows"></tbody>
+            </table>
+          </div>
+          <div class="table-footer" id="margin-footer"></div>
+        </div>
       </section>
-      <footer class="sources">数据来自 <a href="https://tushare.pro/">Tushare</a> 的 A 股日线和东方财富板块、题材接口。</footer>
+
+      <!-- 4. 短线情绪与连板梯队 -->
+      <section id="sec-emotion" class="section" aria-labelledby="emotion-title">
+        <div class="section-heading">
+          <h2 id="emotion-title">短线情绪与连板梯队</h2>
+          <div class="period">同花顺涨跌停严口径（剔除 ST）· 双轨龙头跟踪</div>
+        </div>
+
+        <div class="emotion-kpis" id="emotion-kpis"></div>
+        <div class="panel leader-strip" id="emotion-leaders"></div>
+
+        <div class="emotion-layout">
+          <div class="panel">
+            <div class="subhead">涨停主线题材分布（≥2 家）</div>
+            <div class="hot-themes" id="hot-limit-themes"></div>
+          </div>
+          <div class="panel">
+            <div class="section-heading">
+              <div class="subhead">当日连板梯队（2 板及以上）</div>
+              <label class="toggle-check"><input type="checkbox" id="ladder-strict-only"> 仅看严格连板（N天N板）</label>
+            </div>
+            <div class="table-wrap table-scroll">
+              <table aria-label="当日连板梯队">
+                <thead>
+                  <tr>
+                    <th scope="col">板数</th>
+                    <th scope="col">股票</th>
+                    <th scope="col">封板形态</th>
+                    <th scope="col">换手%</th>
+                    <th scope="col">封单(亿)</th>
+                    <th scope="col">涨停原因</th>
+                  </tr>
+                </thead>
+                <tbody id="ladder-rows"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. 东方财富板块趋势引擎 (行业 / 概念) -->
+      <section id="sec-boards" class="section panel" aria-labelledby="board-title">
+        <div class="section-heading">
+          <h2 id="board-title">东方财富板块趋势引擎（行业 / 概念）</h2>
+          <div class="period" id="board-summary"></div>
+        </div>
+        <div class="controls-bar">
+          <div class="switcher" role="group" aria-label="板块分类">
+            <button type="button" data-category="行业" aria-pressed="true">行业板块</button>
+            <button type="button" data-category="概念" aria-pressed="false">概念板块</button>
+          </div>
+          <div class="switcher" role="group" aria-label="板块排序">
+            <button type="button" data-board-sort="byScore" aria-pressed="true">趋势得分</button>
+            <button type="button" data-board-sort="by20" aria-pressed="false">20日涨幅</button>
+            <button type="button" data-board-sort="by5" aria-pressed="false">5日涨幅</button>
+            <button type="button" data-board-sort="byInflow" aria-pressed="false">当日净流入</button>
+            <button type="button" data-board-sort="byInflow5" aria-pressed="false">5日净流入</button>
+          </div>
+          <div class="filter-inline">
+            <label class="toggle-check"><input type="checkbox" id="board-star-only"> 仅看 ★</label>
+            <input type="search" id="board-search" class="search-input" placeholder="全样本搜索板块/领涨股…">
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table aria-label="东方财富板块趋势榜">
+            <thead>
+              <tr>
+                <th scope="col">板块</th>
+                <th scope="col">趋势分</th>
+                <th scope="col">信号（占/OBV/量/资）</th>
+                <th scope="col">当日</th>
+                <th scope="col">5日</th>
+                <th scope="col">20日</th>
+                <th scope="col">涨天</th>
+                <th scope="col">板块涨比</th>
+                <th scope="col">成交占比</th>
+                <th scope="col">当日净流(亿)</th>
+                <th scope="col">5日净流(亿)</th>
+                <th scope="col">领涨股</th>
+              </tr>
+            </thead>
+            <tbody id="board-rows"></tbody>
+          </table>
+        </div>
+        <div class="table-footer" id="board-footer"></div>
+        <p class="method">趋势得分 = 成交额占比斜率(+2.0) + OBV斜率(+1.0) + 成交额斜率(+0.5) + 资金流确认(+0.5)，20日/10日双窗口取优，≥2.5 为 ★ 入选；搜索与排序均覆盖全部有效样本。</p>
+      </section>
+
+      <!-- 6. 东方财富题材预判与观察池 -->
+      <section id="sec-themes" class="section panel" aria-labelledby="theme-title">
+        <div class="section-heading">
+          <h2 id="theme-title">东方财富题材预判与观察池</h2>
+          <div class="period" id="theme-summary"></div>
+        </div>
+        <div class="controls-bar">
+          <div class="switcher" role="group" aria-label="题材关注层级">
+            <button type="button" data-theme-tier="all" aria-pressed="true">全部题材</button>
+            <button type="button" data-theme-tier="延续池" aria-pressed="false">延续池</button>
+            <button type="button" data-theme-tier="强势池" aria-pressed="false">强势池</button>
+            <button type="button" data-theme-tier="观察池" aria-pressed="false">观察池</button>
+          </div>
+          <div class="switcher" role="group" aria-label="题材排序">
+            <button type="button" data-theme-sort="pred" aria-pressed="true">综合预判</button>
+            <button type="button" data-theme-sort="accel" aria-pressed="false">趋势加速</button>
+            <button type="button" data-theme-sort="inflow" aria-pressed="false">主力净流</button>
+            <button type="button" data-theme-sort="return20" aria-pressed="false">20日涨幅</button>
+            <button type="button" data-theme-sort="return5" aria-pressed="false">5日涨幅</button>
+          </div>
+          <div class="filter-inline">
+            <select id="theme-axis-filter" class="select-input" aria-label="按主线共振轴筛选">
+              <option value="all">全部共振轴</option>
+            </select>
+            <input type="search" id="theme-search" class="search-input" placeholder="全样本搜索题材/龙头…">
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table aria-label="东方财富题材预判表">
+            <thead>
+              <tr>
+                <th scope="col">题材 / 共振轴</th>
+                <th scope="col">预判 / 层级</th>
+                <th scope="col">风险提示</th>
+                <th scope="col">得分 (10/20d)</th>
+                <th scope="col">加速度</th>
+                <th scope="col">当日</th>
+                <th scope="col">5日</th>
+                <th scope="col">20日</th>
+                <th scope="col">涨停</th>
+                <th scope="col">主力(亿)</th>
+                <th scope="col">5日主力</th>
+                <th scope="col">排名</th>
+                <th scope="col">龙头股</th>
+              </tr>
+            </thead>
+            <tbody id="theme-rows"></tbody>
+          </table>
+        </div>
+        <div class="table-footer" id="theme-footer"></div>
+        <p class="method">题材模型基于 dc_concept 七因子双窗口评分（热度/强度/排名/涨停/主力净流入均值与斜率/涨幅），趋势加速度 = 10日得分 - 20日得分，自动剔除融资融券、沪深股通等噪音标签；支持全样本检索。</p>
+      </section>
+
+      <!-- 7. 隔日个股买点候选 (next_day_buy_candidates) -->
+      <section id="sec-candidates" class="section panel" aria-labelledby="cand-title">
+        <div class="section-heading">
+          <h2 id="cand-title">隔日个股买点候选（next_day_buy_candidates）</h2>
+          <div class="period" id="cand-summary"></div>
+        </div>
+
+        <div class="gate-notice" id="cand-gate-notice" hidden></div>
+        <div class="cand-kpis" id="cand-kpis"></div>
+
+        <div class="controls-bar">
+          <div class="switcher" role="group" aria-label="候选档位筛选">
+            <button type="button" data-cand-tier="all" aria-pressed="true">全部候选</button>
+            <button type="button" data-cand-tier="A-重点观察" aria-pressed="false">A-重点观察</button>
+            <button type="button" data-cand-tier="B-候选" aria-pressed="false">B-候选</button>
+            <button type="button" data-cand-tier="C-跟踪" aria-pressed="false">C-跟踪</button>
+            <button type="button" data-cand-tier="D-剔除" aria-pressed="false">D-剔除</button>
+          </div>
+          <div class="switcher" role="group" aria-label="候选排序">
+            <button type="button" data-cand-sort="score" aria-pressed="true">综合分</button>
+            <button type="button" data-cand-sort="inflow_turn" aria-pressed="false">净流占成交%</button>
+            <button type="button" data-cand-sort="d5_mv" aria-pressed="false">5日流占流值%</button>
+            <button type="button" data-cand-sort="pct" aria-pressed="false">当日涨幅</button>
+          </div>
+          <div class="filter-inline">
+            <label class="toggle-check"><input type="checkbox" id="cand-lhb-only"> 仅看龙虎榜</label>
+            <label class="toggle-check"><input type="checkbox" id="cand-goldman-only"> 仅看高盛</label>
+            <input type="search" id="cand-search" class="search-input" placeholder="搜索股票/行业/题材…">
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="compact-table" aria-label="隔日个股买点候选表">
+            <thead>
+              <tr>
+                <th scope="col">股票 / 行业</th>
+                <th scope="col">档位 / 综合分</th>
+                <th scope="col">统一执行动作</th>
+                <th scope="col">来源 / 题材</th>
+                <th scope="col">当日 / 5日</th>
+                <th scope="col">成交 / 量比</th>
+                <th scope="col">当日净流</th>
+                <th scope="col">5日净流</th>
+                <th scope="col">龙虎席位 / 游资</th>
+                <th scope="col">风险标签</th>
+              </tr>
+            </thead>
+            <tbody id="cand-rows"></tbody>
+          </table>
+        </div>
+        <div class="table-footer" id="cand-footer"></div>
+        <p class="method">候选池取主线题材成分股、东财强净流入（占比≥3%）与近 3 日龙虎榜/游资池并集，剔除 ST 后按资金净流入、5日资金流、机构/股通/量化/游资席位等 15 项正向分位打分（0~100）；最终执行动作受盘后总控闸门约束。</p>
+      </section>
+
+      <!-- 7b. 指数抗跌/快涨韧性股池 -->
+      <section id="sec-resilience" class="section panel" aria-labelledby="res-title" hidden>
+        <div class="section-heading">
+          <h2 id="res-title">指数抗跌 / 快涨韧性股池（双基准：上证指数 &amp; 科创50）</h2>
+          <div class="period" id="res-summary">—</div>
+        </div>
+        <div class="watch-list" id="res-top-themes" style="margin-bottom:10px;"></div>
+        <div class="controls-bar">
+          <div class="switcher" role="group" aria-label="韧性股池资金筛选">
+            <button type="button" data-res-flow="all" aria-pressed="true">全部双命中</button>
+            <button type="button" data-res-flow="inflow1" aria-pressed="false">当日净流入&gt;0</button>
+            <button type="button" data-res-flow="inflow5" aria-pressed="false">5日净流入&gt;0</button>
+          </div>
+          <div class="switcher" role="group" aria-label="韧性股池排序">
+            <button type="button" data-res-sort="default" aria-pressed="true">综合韧性</button>
+            <button type="button" data-res-sort="down" aria-pressed="false">抗跌次数</button>
+            <button type="button" data-res-sort="up" aria-pressed="false">快涨次数</button>
+            <button type="button" data-res-sort="ret" aria-pressed="false">20日涨幅</button>
+            <button type="button" data-res-sort="excess" aria-pressed="false">平均超额</button>
+          </div>
+          <div class="filter-inline">
+            <input type="search" id="res-search" class="search-input" placeholder="搜索股票/行业/题材…">
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="compact-table" aria-label="指数抗跌快涨韧性股池">
+            <thead>
+              <tr>
+                <th scope="col">股票 / 行业</th>
+                <th scope="col">抗跌 / 快涨命中</th>
+                <th scope="col">20日区间 / 当日</th>
+                <th scope="col">平均超额</th>
+                <th scope="col">所属题材</th>
+                <th scope="col">当日净流</th>
+                <th scope="col">5日净流</th>
+                <th scope="col">近期命中轨迹</th>
+              </tr>
+            </thead>
+            <tbody id="res-rows"></tbody>
+          </table>
+        </div>
+        <div class="table-footer" id="res-footer"></div>
+        <p class="method">在近 20 个交易日内，以「上证指数」与「科创50」为双基准：仅纳入同时具备“指数走弱日抗跌（双指数均不涨时跑赢二者）”与“指数走强日快涨（双指数任一上涨时同时跑赢二者）”的非 ST 标的，按抗跌次数、快涨次数、区间涨幅与平均超额综合排序。</p>
+      </section>
+
+      <!-- 8. 核心 ETF 温度计与极简决策表 -->
+      <section id="sec-etf" class="section panel" aria-labelledby="etf-title">
+        <div class="section-heading">
+          <h2 id="etf-title">核心 ETF 温度计与极简决策表</h2>
+          <div class="period" id="etf-summary">32 只主线与防守 ETF · 相对上证超额、份额申赎与重仓确认</div>
+        </div>
+
+        <div class="gate-notice" id="etf-gate-notice" hidden></div>
+        <div class="style-compare" id="etf-style-compare"></div>
+        <div class="status-pills" id="etf-status-pills"></div>
+
+        <div class="controls-bar">
+          <div class="switcher" role="group" aria-label="ETF 风格筛选">
+            <button type="button" data-etf-style="all" aria-pressed="true">全部 ETF</button>
+            <button type="button" data-etf-style="科技" aria-pressed="false">科技方向</button>
+            <button type="button" data-etf-style="非科技" aria-pressed="false">非科技方向</button>
+          </div>
+          <div class="switcher" role="group" aria-label="ETF 排序">
+            <button type="button" data-etf-sort="default" aria-pressed="true">温度计序</button>
+            <button type="button" data-etf-sort="pct" aria-pressed="false">当日涨幅</button>
+            <button type="button" data-etf-sort="ret5" aria-pressed="false">5日涨幅</button>
+            <button type="button" data-etf-sort="excess5" aria-pressed="false">5日超额</button>
+            <button type="button" data-etf-sort="share5" aria-pressed="false">5日份额%</button>
+          </div>
+          <div class="filter-inline">
+            <input type="search" id="etf-search" class="search-input" placeholder="筛选 ETF / 方向…">
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="compact-table" aria-label="核心 ETF 极简决策表">
+            <thead>
+              <tr>
+                <th scope="col">ETF / 方向</th>
+                <th scope="col">技术状态</th>
+                <th scope="col">今日动作（总控统一）</th>
+                <th scope="col">当日 / 3日</th>
+                <th scope="col">5日 / 超额</th>
+                <th scope="col">均线 / 量比</th>
+                <th scope="col">RSI6 / MACD</th>
+                <th scope="col">份额5日 / 信号</th>
+                <th scope="col">重仓确认（Top10）</th>
+              </tr>
+            </thead>
+            <tbody id="etf-rows"></tbody>
+          </table>
+        </div>
+        <p class="method">总原则：保留每只 ETF 独立的趋势与回踩技术判定，但“今日动作”严格服从总控台开仓闸门；同步结合场内基金份额 5 日变化与前十大重仓股当日涨跌/资金流做二次确认。</p>
+      </section>
+
+      <!-- 9. 申万行业 PE/PB 十年历史分位估值判断 -->
+      <section id="sec-valuation" class="section panel" aria-labelledby="val-title" hidden>
+        <div class="section-heading">
+          <h2 id="val-title">申万行业 PE / PB 十年历史分位判断（SW2021）</h2>
+          <div class="period" id="val-summary">申万一级 / 二级 / 三级行业近 10 年与近 5 年估值水位</div>
+        </div>
+
+        <div class="cand-kpis" id="val-kpis"></div>
+
+        <div class="controls-bar">
+          <div class="switcher" role="group" aria-label="申万行业层级">
+            <button type="button" data-val-level="L1" aria-pressed="true">一级 L1</button>
+            <button type="button" data-val-level="L2" aria-pressed="false">二级 L2</button>
+            <button type="button" data-val-level="L3" aria-pressed="false">三级 L3</button>
+          </div>
+          <div class="switcher" role="group" aria-label="估值水位筛选">
+            <button type="button" data-val-zone="all" aria-pressed="true">全部</button>
+            <button type="button" data-val-zone="double_low" aria-pressed="false">PE&amp;PB双低</button>
+            <button type="button" data-val-zone="low" aria-pressed="false">极低估/低估</button>
+            <button type="button" data-val-zone="mid" aria-pressed="false">合理区间</button>
+            <button type="button" data-val-zone="high" aria-pressed="false">高估/极高估</button>
+          </div>
+          <div class="switcher" role="group" aria-label="估值排序">
+            <button type="button" data-val-sort="combo" aria-pressed="true">综合分位↑</button>
+            <button type="button" data-val-sort="pb" aria-pressed="false">PB分位↑</button>
+            <button type="button" data-val-sort="pe" aria-pressed="false">PE分位↑</button>
+            <button type="button" data-val-sort="ret20" aria-pressed="false">20日涨幅↓</button>
+            <button type="button" data-val-sort="mv" aria-pressed="false">总市值↓</button>
+          </div>
+          <div class="filter-inline">
+            <input type="search" id="val-search" class="search-input" placeholder="全样本搜索申万行业…">
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="compact-table" aria-label="申万行业估值分位表">
+            <thead>
+              <tr>
+                <th scope="col">行业 / 上级</th>
+                <th scope="col">估值水位</th>
+                <th scope="col">综合10年分位</th>
+                <th scope="col">PE / 10年中位</th>
+                <th scope="col">PE 10年 / 5年分位</th>
+                <th scope="col">PE 10年区间</th>
+                <th scope="col">PB / 10年中位</th>
+                <th scope="col">PB 10年 / 5年分位</th>
+                <th scope="col">当日 / 20日</th>
+              </tr>
+            </thead>
+            <tbody id="val-rows"></tbody>
+          </table>
+        </div>
+        <div class="table-footer" id="val-footer"></div>
+        <p class="method">基于 Tushare 官方申万行业指数日线（sw_daily）滚动 10 年 PE/PB 计算历史分位与中位数：&lt;10% 极低估、10~30% 低估、30~50% 合理偏低、50~70% 合理偏高、70~90% 高估、≥90% 极高估；PE 与 PB 十年分位均 &lt;30% 标为「双低机会」。</p>
+      </section>
+
+      <!-- 10. 净利润断层全流水线与现金流富裕筛选 -->
+      <section id="sec-earnings" class="section panel" aria-labelledby="earn-title" hidden>
+        <div class="section-heading">
+          <h2 id="earn-title">净利润断层策略与现金流富裕筛选</h2>
+          <div class="period" id="earn-summary">—</div>
+        </div>
+
+        <div class="cand-kpis" id="earn-kpis"></div>
+
+        <div class="controls-bar">
+          <div class="switcher" role="group" aria-label="业绩断层子表">
+            <button type="button" data-earn-tab="strategy" aria-pressed="true">净利润断层策略</button>
+            <button type="button" data-earn-tab="forecasts" aria-pressed="false">预告大幅上升(≥50%)</button>
+            <button type="button" data-earn-tab="express" aria-pressed="false">近期业绩快报</button>
+            <button type="button" data-earn-tab="cash_rich" aria-pressed="false">现金流富裕公司</button>
+          </div>
+          <div class="switcher" id="earn-strat-filters" role="group" aria-label="断层策略筛选">
+            <button type="button" data-earn-filter="all" aria-pressed="true">全部事件</button>
+            <button type="button" data-earn-filter="focus" aria-pressed="false">重点候选</button>
+            <button type="button" data-earn-filter="gap_match" aria-pressed="false">高开匹配</button>
+            <button type="button" data-earn-filter="dual" aria-pressed="false">双策略命中</button>
+            <button type="button" data-earn-filter="no_price_in" aria-pressed="false">排除price-in</button>
+          </div>
+          <div class="filter-inline">
+            <label class="toggle-check" id="earn-netcash-wrap" hidden><input type="checkbox" id="earn-netcash-only"> 仅看净现金头寸 &gt; 0</label>
+            <input type="search" id="earn-search" class="search-input" placeholder="搜索股票/行业/报告期…">
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="compact-table" aria-label="净利润断层与现金流富裕表">
+            <thead id="earn-head"></thead>
+            <tbody id="earn-rows"></tbody>
+          </table>
+        </div>
+        <div class="table-footer" id="earn-footer"></div>
+        <p class="method">净利润断层取近 92 天业绩预告、业绩快报与最新正式期扣非高增长报告，按 PDF 保守 PEG 规则计算扣非 LTM/PE/PEG、公告次日跳空高开%与市值修正建议高开区间，并检测公告前 price-in 异常；现金流富裕筛选要求现金头寸、经营现金流、彼得林奇 FCF（经营现金流-资本开支）、EBIT 与净利/现金流同比全正。</p>
+      </section>
+
+      <footer class="sources">
+        数据来自 <a href="https://tushare.pro/">Tushare</a> 的 A 股日线/估值、宽基指数、同花顺涨跌停、东方财富板块/题材/个股资金流、同花顺个股资金流、龙虎榜席位/游资明细、场内 ETF 日线/份额/重仓、两融汇总与明细、申万行业估值日线及 VIP 财务公告接口。支持一键下载全量多表合一 Excel 复盘工作簿。仅用于盘后复盘与研究，不构成投资建议。
+      </footer>
     </div>
   </main>
 </body>
