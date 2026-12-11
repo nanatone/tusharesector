@@ -2,8 +2,12 @@ name: Update A-share closing dashboard
 
 on:
   schedule:
-    - cron: '47 10 * * 1-5' # 18:47 Beijing time
-    - cron: '13 13 * * 1-5' # 21:13 Beijing time, catch late data
+    - cron: '10 10 * * 1-5' # 18:10 Beijing time (early check if feeds ready)
+    - cron: '47 10 * * 1-5' # 18:47 Beijing time (primary closing update)
+    - cron: '45 11 * * 1-5' # 19:45 Beijing time (backup slot if 18:47 queued)
+    - cron: '13 13 * * 1-5' # 21:13 Beijing time (late data force recheck)
+    - cron: '45 14 * * 1-5' # 22:45 Beijing time (late backup if 21:13 queued)
+    - cron: '15 0 * * 1-5'  # 08:15 Beijing time (morning pre-open catch-up)
   workflow_dispatch:
   push:
     branches: [main]
@@ -11,6 +15,7 @@ on:
       - 'site/**'
       - 'scripts/**'
       - 'tests/**'
+      - 'history/**'
       - '.github/workflows/update-pages.yml'
 
 permissions: {}
@@ -33,18 +38,24 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
       - name: Restore incremental historical cache (.cache)
         uses: actions/cache@v4
         with:
           path: .cache
-          key: tusharesector-cache-v4-${{ github.run_id }}
+          key: tusharesector-cache-v5-${{ github.run_id }}
           restore-keys: |
+            tusharesector-cache-v5-
             tusharesector-cache-v4-
-      - name: Test snapshot calculations
-        run: python -m unittest discover -s tests -v
+      - name: Test snapshot calculations and frontend freshness
+        run: |
+          python -m unittest discover -s tests -v
+          node --test tests/freshness.test.cjs
       - name: Fetch last 20 sessions
         id: fetch
-        if: github.event_name != 'push' || hashFiles('site/data/snapshot.json') == ''
+        if: github.event_name != 'push' || hashFiles('site/data/snapshot.json') == '' || hashFiles('site/data/latest.json') == ''
         env:
           TUSHARE_TOKEN: ${{ secrets.TUSHARE_TOKEN }}
           FORCE_REFRESH: ${{ github.event_name == 'workflow_dispatch' || github.event.schedule == '13 13 * * 1-5' }}
@@ -54,13 +65,17 @@ jobs:
           else
             python -u scripts/update.py
           fi
-      - name: Commit a complete snapshot
+      - name: Commit a complete snapshot release
         if: steps.fetch.outcome == 'success'
         run: |
-          git add -- site/data/snapshot.json site/data/daily_report.xlsx
+          git add -- site/data/snapshot.json site/data/daily_report.xlsx site/data/latest.json site/data/offline.js history/review_history.json.gz
           if ! git diff --cached --quiet; then
             git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update closing dashboard snapshot'
-            git push origin HEAD:main
+            if ! git push origin HEAD:main; then
+              git fetch origin main
+              git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' rebase -X theirs origin/main
+              git push origin HEAD:main
+            fi
           fi
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v4

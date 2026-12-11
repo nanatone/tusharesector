@@ -1767,7 +1767,7 @@ def build_next_day_candidates(
     top_themes_meta: dict[str, dict],
     zt_codes_latest: set[str],
     kcb50_pct_today: float | None = None,
-    max_items: int = 120,
+    max_items: int | None = None,
 ) -> dict:
     """Build scored next_day_buy_candidates stock table faithfully matching analyze_next_day_buy_candidates.py."""
     latest_day = days[-1]
@@ -2311,6 +2311,9 @@ def build_etf_thermometer(
             "rsi6": round_opt(rsi6, 1),
             "rsi_state": rsi_st,
             "macd_state": macd_st,
+            "share_date": sh_info.get("share_date"),
+            "share_prev1_date": sh_info.get("share_prev1_date"),
+            "share_prev5_date": sh_info.get("share_prev5_date"),
             "share_1d_pct": round_opt(share_1d_pct, 2),
             "share_5d_pct": round_opt(share_5d_pct, 2),
             "share_signal": share_signal,
@@ -2473,6 +2476,21 @@ def build_control_panel(
         "watch_themes": theme_result.get("watch_themes", []),
         "resonance_axes": theme_result.get("resonance_axes", []),
     }
+
+
+
+def apply_style_gates(control: dict, gates: dict, etfs: list[dict], candidates: list[dict]) -> None:
+    if not control.get("entry_allowed"):
+        return
+    for item in etfs:
+        style = item.get("style")
+        if (not gates.get(style, {}).get("entry_allowed") and
+                item.get("status") in {"强趋势缩量回踩", "分歧低吸观察", "主升延续"}):
+            item.update(action=f"观察·{style}风格禁开新仓", position="不开新仓", gate_override=True)
+    for item in candidates:
+        style = item.get("style")
+        if not gates.get(style, {}).get("entry_allowed") and item.get("tier") in {"A-重点观察", "B-候选"}:
+            item.update(exec_action=f"仅观察·{style}风格禁开新仓", gate_override=True)
 
 
 def apply_control_gates(control: dict, etf_data: dict, candidates_data: dict) -> None:

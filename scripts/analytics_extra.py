@@ -1526,10 +1526,10 @@ def build_earnings_gap_analysis(
             "cash_rich_total": len(cash_rich),
             "net_cash_pos_count": net_cash_pos_cnt,
         },
-        "strategy": strategy_rows[:250],
-        "forecasts": forecast_high_growth[:150],
-        "express": express_rows_out[:80],
-        "cash_rich": cash_rich[:150],
+        "strategy": strategy_rows,
+        "forecasts": forecast_high_growth,
+        "express": express_rows_out,
+        "cash_rich": cash_rich,
     }
 
 
@@ -1730,8 +1730,19 @@ def build_style_radar(
                 stock_themes[sc].append(tname)
 
     # Active stock universe: candidates + Core ETF Top-10 components + limit-ups
-    cand_by_code = {c["ts_code"]: c for c in (candidates_data.get("items") or [])}
-    universe_codes = sorted(set(cand_by_code) | all_etf_comp_codes | set(zt_codes_latest))
+    candidates = candidates_data.get("items") or []
+    cand_by_code = {c["ts_code"]: c for c in candidates}
+
+    def stock_style(code):
+        sb = stock_basic_map.get(code, {})
+        row = cand_by_code.get(code, {})
+        text = " ".join([str(sb.get("name") or row.get("name") or ""), str(sb.get("industry") or ""),
+                         " ".join(row.get("themes") or []), " ".join(stock_themes.get(code, []))])
+        return "科技" if code in stock_in_tech_etf or _contains_tech_keyword(text) else "非科技"
+
+    for candidate in candidates:
+        candidate["style"] = stock_style(candidate["ts_code"])
+    universe_codes = sorted({row["ts_code"] for row in candidates[:120]} | all_etf_comp_codes | set(zt_codes_latest))
 
     stock_ctx_by_style: dict[str, list[dict | None]] = {"科技": [], "非科技": []}
     for code in universe_codes:
@@ -1743,15 +1754,7 @@ def build_style_radar(
         if analytics.is_st_name(sname):
             continue
 
-        # Classify Tech vs Non-Tech
-        cand_row = cand_by_code.get(code) or {}
-        text_blob = " ".join([
-            sname,
-            str(sb.get("industry") or ""),
-            " ".join(cand_row.get("themes") or []),
-            " ".join(stock_themes.get(code, [])),
-        ])
-        style = "科技" if (code in stock_in_tech_etf or _contains_tech_keyword(text_blob)) else "非科技"
+        style = stock_style(code)
 
         prior_amts = [
             float(daily_ohlc_by_day[d][code][6])
@@ -1929,7 +1932,7 @@ def build_resilience_pool(
     theme_cons_map: dict[str, list[dict]],
     top_themes_meta: dict[str, dict],
     limit_pools: dict[str, list[dict]],
-    max_items: int = 120,
+    max_items: int = 300,
 ) -> dict:
     """Screen stocks that beat BOTH SH (000001.SH) and KCB50 (000688.SH) on weak AND strong days."""
     sh_pct = {
@@ -2074,8 +2077,8 @@ def build_resilience_pool(
         )
     )
 
-    top_items = all_rows[:max_items]
-    for r in top_items:
+    kept_items = all_rows[:max_items] if max_items and max_items > 0 else all_rows
+    for r in all_rows[:120]:
         for t in r["themes"]:
             theme_counter[t] += 1
         if not r["themes"] and r["industry"]:
@@ -2089,8 +2092,8 @@ def build_resilience_pool(
             "down_days": len(down_days),
             "up_days": len(up_days),
             "total": len(all_rows),
-            "shown": len(top_items),
+            "shown": len(kept_items),
             "top_themes": [{"name": k, "count": v} for k, v in theme_counter.most_common(8)],
         },
-        "items": top_items,
+        "items": kept_items,
     }

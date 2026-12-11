@@ -642,6 +642,36 @@ tbody tr:hover { background: #f8fbfc; }
 .sources a { color: var(--teal); }
 #load-error { color: var(--up); font-weight: 600; }
 
+/* Publication status is visible even while old action tables are collapsed. */
+.fresh-panel { margin: 16px 0; padding: 12px 16px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 14px; background: #eef5f4; border-inline-start: 4px solid #277c73; font-size: .86rem; color: #183c44; }
+.fresh-panel[data-state="warning"] { background: #fff3d7; border-color: #bb7b12; color: #6c4610; }
+#fresh-note { font-size: .78rem; }
+#show-history { padding: 4px 9px; background: white; border: 1px solid currentColor; border-radius: 4px; cursor: pointer; }
+.refresh-area { flex-wrap: wrap; }
+.review-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.review-kpis .kpi-mini { background: var(--subtle); }
+.review-subtitle {
+  margin: 14px 0 8px;
+  font-size: .88rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.review-subtitle:first-child { margin-top: 4px; }
+#review-watchlist-panel .table-wrap,
+.review-followups { max-height: 400px; overflow-y: auto; }
+main, .section, .panel, .control-grid > *, .bm-grid > *, .style-radar-grid > * { min-width: 0; }
+@media (max-width: 640px) {
+  .fresh-panel { align-items: start; }
+  #fresh-detail, #fresh-note { width: 100%; }
+  .section-heading, .verdict-top, .rhythm-row { flex-wrap: wrap; }
+  .control-grid, .leader-strip, .bm-grid, .style-radar-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* Responsive */
 @media (max-width: 1024px) {
   .control-grid, .leader-strip, .bm-grid, .style-radar-grid { grid-template-columns: 1fr; }
@@ -653,7 +683,7 @@ tbody tr:hover { background: #f8fbfc; }
   .topbar-inner, main { padding-inline: 12px; }
   .topnav { display: none; }
   .indices-grid, .market-cards, .style-compare, .mini-grid-3, .mini-grid-2 { grid-template-columns: 1fr; }
-  .emotion-kpis, .cand-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .emotion-kpis, .cand-kpis, .review-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .panel { padding: 12px; }
   .chart { height: 130px; }
   table { font-size: .76rem; }

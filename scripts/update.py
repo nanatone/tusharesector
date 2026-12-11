@@ -11,18 +11,21 @@ import os
 from pathlib import Path
 from statistics import median
 import sys
-from tempfile import NamedTemporaryFile
+from tempfile import TemporaryDirectory
+import shutil
 from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 try:
-    from scripts import analytics, analytics_extra, cache_store, export_excel
+    from scripts import analytics, analytics_extra, cache_store, export_excel, publication, review_history
 except ImportError:
     import analytics
     import analytics_extra
     import cache_store
     import export_excel
+    import publication
+    import review_history
 
 
 API_URL = "https://api.tushare.pro"
@@ -30,7 +33,7 @@ SHANGHAI = timezone(timedelta(hours=8))
 WINDOW = 20
 INDEX_LOOKBACK = 45
 NHNL_LOOKBACK = 270  # 250-day NHNL window + 20 display sessions
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 OUTPUT = Path(__file__).resolve().parents[1] / "site" / "data" / "snapshot.json"
 EXCEL_OUTPUT = Path(__file__).resolve().parents[1] / "site" / "data" / "daily_report.xlsx"
 BOARD_KINDS = ("行业", "概念")
@@ -175,34 +178,76 @@ def theme_day(rows: list[dict]) -> dict[str, dict]:
     return result
 
 
+def query_all_pages(token: str, endpoint: str, fields: str, **params) -> list[dict]:
+    """Some VIP endpoints cap a response below the requested limit."""
+    rows = []
+    seen = set()
+    offset = 0
+    while True:
+        page = query(token, endpoint, fields, limit=4000, offset=offset, **params)
+        if not page:
+            return rows
+        previous_count = len(rows)
+        for row in page:
+            key = tuple(row.get(field) for field in fields.split(","))
+            if key not in seen:
+                seen.add(key)
+                rows.append(row)
+        if len(rows) == previous_count:
+            raise ValueError(f"{endpoint} 分页未前进（offset={offset}），请核查接口返回")
+        offset += len(page)
+
+
+def short_history(days: list[str], daily: list[dict], meta: dict, is_theme: bool) -> list[dict]:
+    result = []
+    for code, latest in daily[-1].items():
+        name = latest["name"]
+        if is_theme and analytics.is_excluded_dc_theme(name):
+            continue
+        available = [i for i, day in enumerate(daily) if code in day]
+        if len(available) == len(days):
+            continue
+        def recent_return(n):
+            if len(days) < n or any(code not in day for day in daily[-n:]):
+                return None
+            return analytics.cumulative_return([day[code]["pct_change"] for day in daily[-n:]])
+        info = meta.get(code, {})
+        result.append({
+            "code": code, "name": name, "first_date": analytics.iso_date(days[available[0]]),
+            "available_days": len(available), "pct_today": latest["pct_change"],
+            "return3": recent_return(3), "return5": recent_return(5),
+            "limit_up": latest.get("z_t_num"), "leading": latest.get("lead_stock") or info.get("leading"),
+            "leading_pct": latest.get("lead_stock_pct") if is_theme else info.get("leading_pct"),
+        })
+    return sorted(result, key=lambda row: (-row["pct_today"], row["name"]))
+
+
 def _compute_etf_share_changes(
     share_by_day: dict[str, dict[str, float]],
     target_days: list[str],
 ) -> tuple[dict[str, dict], str]:
     """Compute 1-day and 5-day ETF share changes from exchange snapshots."""
-    avail_days = sorted(d for d, m in share_by_day.items() if m)
-    if not avail_days:
-        return {}, ""
-    latest_d = avail_days[-1]
-    prev1_d = avail_days[-2] if len(avail_days) >= 2 else ""
-    prev5_d = avail_days[0] if len(avail_days) >= 3 else ""
-
-    latest_map = share_by_day[latest_d]
-    prev1_map = share_by_day.get(prev1_d, {})
-    prev5_map = share_by_day.get(prev5_d, {})
-
     out: dict[str, dict] = {}
+    dates = []
     for code, *_ in analytics.CORE_ETFS:
-        cur = latest_map.get(code)
-        if not cur or cur <= 0:
+        available = [d for d in target_days[-2:] if share_by_day.get(d, {}).get(code, 0) > 0]
+        if not available:
             continue
-        p1 = prev1_map.get(code)
-        p5 = prev5_map.get(code)
+        latest_d = available[-1]
+        dates.append(latest_d)
+        i = target_days.index(latest_d)
+        prev1_d = target_days[i - 1] if i >= 1 else ""
+        prev5_d = target_days[i - 5] if i >= 5 else ""
+        cur = share_by_day[latest_d][code]
+        p1 = share_by_day.get(prev1_d, {}).get(code)
+        p5 = share_by_day.get(prev5_d, {}).get(code)
         # Filter out obvious split/reverse-split discontinuities (>80% single-day jump)
         chg1 = ((cur / p1 - 1.0) * 100.0) if (p1 and p1 > 0 and 0.2 <= cur / p1 <= 5.0) else None
         chg5 = ((cur / p5 - 1.0) * 100.0) if (p5 and p5 > 0 and 0.2 <= cur / p5 <= 5.0) else None
-        out[code] = {"share_1d_pct": chg1, "share_5d_pct": chg5}
-    return out, latest_d
+        out[code] = {"share_1d_pct": chg1, "share_5d_pct": chg5, "share_date": analytics.iso_date(latest_d),
+                     "share_prev1_date": analytics.iso_date(prev1_d) if p1 else None,
+                     "share_prev5_date": analytics.iso_date(prev5_d) if p5 else None}
+    return out, max(dates, default="")
 
 
 def build_snapshot(
@@ -347,6 +392,10 @@ def build_snapshot(
         "by20": theme_analysis["by20"],
         "by5": theme_analysis["by5"],
     }
+
+    concepts = [boards_by_day[day]["概念"] for day in days]
+    sectors["概念"]["new_items"] = short_history(days, concepts, index_meta, False)
+    sectors["题材"]["new_items"] = short_history(days, [themes_by_day[day] for day in days], {}, True)
 
     # 6. Next-day stock candidates (next_day_buy_candidates)
     zt_codes_latest = {
@@ -860,7 +909,7 @@ def collect(token: str, nhnl_days: list[str]) -> dict:
         etf_series = dict(pool.map(_fetch_one_etf, analytics.CORE_ETFS))
 
     # Fund share changes (check T, T-1, T-5; if T not yet published by exchange, also include T-2/T-6)
-    share_check_days = [days[-6], days[-2], days[-1]]
+    share_check_days = days[-7:]
     share_by_day: dict[str, dict[str, float]] = {}
     for sd in share_check_days:
         day_shares: dict[str, float] = {}
@@ -980,7 +1029,7 @@ def collect(token: str, nhnl_days: list[str]) -> dict:
             cached = cache_store.load_vip_quarter(dataset, period)
             if cached is not None:
                 return cached
-        rows = query(token, endpoint, fields, period=period)
+        rows = query_all_pages(token, endpoint, fields, period=period)
         if not always_fresh and rows:
             cache_store.save_vip_quarter(dataset, period, rows)
         return rows
@@ -1102,6 +1151,7 @@ def collect(token: str, nhnl_days: list[str]) -> dict:
         top_themes_meta=top_themes_meta,
         limit_pools=limit_pools,
     )
+    analytics.apply_style_gates(snapshot["control"], style_radar["gates"], snapshot["etf"]["items"], snapshot["candidates"]["items"])
     snapshot["style_radar"] = style_radar
     snapshot["resilience"] = resilience
     rs = resilience["summary"]
@@ -1113,50 +1163,89 @@ def collect(token: str, nhnl_days: list[str]) -> dict:
     return snapshot
 
 
-def write_snapshot(snapshot: dict) -> None:
-    content = json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n"
-    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=OUTPUT.parent, delete=False) as file:
-        pending = Path(file.name)
-        file.write(content)
-    try:
-        pending.replace(OUTPUT)
-    finally:
-        pending.unlink(missing_ok=True)
+def load_tushare_token(root: Path | None = None) -> str:
+    """Resolve TUSHARE_TOKEN from environment first, then project-root .env (gitignored)."""
+    env_token = os.environ.get("TUSHARE_TOKEN", "").strip()
+    if env_token:
+        return env_token
+    env_file = (root or Path(__file__).resolve().parents[1]) / ".env"
+    if env_file.is_file():
+        for raw_line in env_file.read_text(encoding="utf-8-sig").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            if "=" not in line:
+                continue
+            key, value = line.split("=", 1)
+            if key.strip() != "TUSHARE_TOKEN":
+                continue
+            cleaned = value.strip()
+            if len(cleaned) >= 2 and cleaned[0] == cleaned[-1] and cleaned[0] in {"'", '"'}:
+                cleaned = cleaned[1:-1].strip()
+            if cleaned:
+                return cleaned
+    return ""
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="更新最近 20 个交易日的 A 股盘后总控、板块趋势、隔日候选与核心 ETF 看板")
-    parser.add_argument("--as-of", type=date.fromisoformat, help="覆盖交易日历的截止日（YYYY-MM-DD）")
-    parser.add_argument("--force", action="store_true", help="重新拉取已发布交易日的数据")
-    parser.add_argument("--split-excel-dir", type=Path, help="可选：额外导出四张独立 Excel 工作簿到指定目录")
+    parser = argparse.ArgumentParser(description="更新 A 股盘后看板、Excel 与候选跟踪")
+    parser.add_argument("--as-of", type=date.fromisoformat, help="截止日（YYYY-MM-DD）")
+    parser.add_argument("--force", action="store_true", help="重新核验并生成同日版本")
+    parser.add_argument("--split-excel-dir", type=Path, help="额外导出分工作簿")
     args = parser.parse_args()
-    token = os.environ.get("TUSHARE_TOKEN", "").strip()
+    token = load_tushare_token()
     if not token:
-        raise ValueError("环境变量 TUSHARE_TOKEN 未配置")
-    today = (datetime.now(SHANGHAI) - timedelta(hours=18, minutes=30)).date()
-    end = min(args.as_of, today) if args.as_of else today
-    calendar = query(
-        token, "trade_cal", "cal_date,is_open",
-        exchange="SSE", is_open="1",
-        start_date=(end - timedelta(days=440)).strftime("%Y%m%d"),
-        end_date=end.strftime("%Y%m%d"),
-    )
+        raise ValueError("未找到 TUSHARE_TOKEN：请配置系统环境变量，或在项目根目录 .env 中写入 TUSHARE_TOKEN=你的token")
+    now = datetime.now(SHANGHAI)
+    cutoff = now.date() if now.hour >= 15 else now.date() - timedelta(days=1)
+    end = min(args.as_of, cutoff) if args.as_of else cutoff
+    calendar = query(token, "trade_cal", "cal_date,is_open", exchange="SSE",
+                     start_date=(end - timedelta(days=440)).strftime("%Y%m%d"),
+                     end_date=(end + timedelta(days=120)).strftime("%Y%m%d"))
     nhnl_days = recent_trade_days(calendar, end, count=NHNL_LOOKBACK)
+    if nhnl_days[-1] == now.strftime("%Y%m%d") and now.strftime("%H:%M") < "18:30":
+        for ep in ("daily", "daily_basic", "sw_daily", "moneyflow_mkt_dc", "moneyflow_dc", "limit_list_ths", "dc_index", "dc_daily", "dc_concept"):
+            if not query(token, ep, "trade_date", trade_date=nhnl_days[-1]):
+                print(f"当日 {ep} 尚未就绪，检查上一完整交易日", flush=True)
+                nhnl_days = recent_trade_days(calendar, end - timedelta(days=1), count=NHNL_LOOKBACK)
+                break
     latest = analytics.iso_date(nhnl_days[-1])
-    if OUTPUT.is_file():
-        existing = json.loads(OUTPUT.read_text(encoding="utf-8"))
-        current = existing.get("trade_date", "")
-        same_schema = existing.get("schema_version") == SCHEMA_VERSION
-        if current > latest or (current == latest and same_schema and EXCEL_OUTPUT.is_file() and not args.force):
-            print(f"快照已覆盖至 {current}")
+    trading_calendar = publication.calendar_window(calendar, end)
+    existing = json.loads(OUTPUT.read_text(encoding="utf8")) if OUTPUT.is_file() else {}
+    current = existing.get("trade_date", "")
+    archive_dir = OUTPUT.parents[2] / "history"
+    archive_name = "review_history.json.gz"
+    if current > latest:
+        print(f"保留较新交易日 {current}")
+        return
+    if (current == latest and existing.get("schema_version") == SCHEMA_VERSION and
+            (archive_dir / archive_name).is_file() and publication.complete(OUTPUT.parent, existing)):
+        generated = datetime.fromisoformat(existing["generated_at"])
+        late_cutoff = datetime.fromisoformat(latest + "T21:13:00+08:00")
+        late_recheck = generated < late_cutoff <= now
+        if not args.force and not late_recheck:
+            if args.split_excel_dir:
+                export_excel.export_four_workbooks(existing, args.split_excel_dir)
+            print(f"已校验完整发布至 {current}")
             return
     snapshot = collect(token, nhnl_days)
-    write_snapshot(snapshot)
-    export_excel.export_combined_workbook(snapshot, EXCEL_OUTPUT)
+    snapshot["trading_calendar"] = trading_calendar
+    quotes = {d: cache_store.load_daily_day(d) or {} for d in nhnl_days[-24:]}
+    OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    archive_dir.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=OUTPUT.parent, prefix=".review-") as tmp:
+        stage = Path(tmp)
+        if (archive_dir / archive_name).is_file():
+            shutil.copyfile(archive_dir / archive_name, stage / archive_name)
+        snapshot["review_history"] = review_history.update_review_history(
+            snapshot, nhnl_days, quotes, cache_dir=stage, previous_snapshot=existing)
+        publication.publish(snapshot, OUTPUT.parent, staged_archive=stage / archive_name,
+                            archive_destination=archive_dir / archive_name)
     if args.split_excel_dir:
         export_excel.export_four_workbooks(snapshot, args.split_excel_dir)
-    print(f"已更新 {snapshot['market'][0]['date']} 至 {snapshot['trade_date']} 共 {WINDOW} 个交易日，并生成 {EXCEL_OUTPUT.name}")
+    print(f"发布完成，交易日 {latest}，生成于 {snapshot['generated_at']}，已更新网页、Excel 和观察单")
 
 
 if __name__ == "__main__":

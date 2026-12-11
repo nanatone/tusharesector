@@ -1,0 +1,6 @@
+# Preserve exact bytes on published release artifacts so SHA-256 verification matches across Windows/Linux.
+site/data/*.json -text
+site/data/*.js -text
+site/data/*.xlsx binary
+history/*.gz binary
+*.bat text eol=crlf

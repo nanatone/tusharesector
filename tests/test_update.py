@@ -304,7 +304,7 @@ class UpdateTests(unittest.TestCase):
             ind_moneyflow_5d=ind_mf_5d,
             etf_series=etf_series,
         )
-        self.assertEqual(snap["schema_version"], 5)
+        self.assertEqual(snap["schema_version"], 6)
         # Full sample preserved: 35/35 including lowest-ranked "水产养殖"!
         self.assertEqual(len(snap["sectors"]["行业"]["items"]), 35)
         self.assertIn("水产养殖", [r["name"] for r in snap["sectors"]["行业"]["items"]])

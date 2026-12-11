@@ -167,7 +167,6 @@ const state = {
 };
 
 let snapshot = null;
-let snapshotText = "";
 
 // ── 1. Control Panel ──────────────────────────────────────────────────────────
 
@@ -794,7 +793,7 @@ function renderCandidates() {
   const tc = s.tier_counts || {};
   const source = cand.items || [];
   byId("cand-summary").textContent =
-    `全池评分 ${s.total ?? source.length} 只（展示前 ${source.length} 只）· A 档 ${tc["A-重点观察"] ?? 0} · B 档 ${tc["B-候选"] ?? 0} · 龙虎命中 ${s.lhb_hits ?? 0}`;
+    `全池评分 ${s.total ?? source.length} 只（可检索 ${source.length} 只）· A 档 ${tc["A-重点观察"] ?? 0} · B 档 ${tc["B-候选"] ?? 0} · 龙虎命中 ${s.lhb_hits ?? 0}`;
 
   // Market-gate banner
   const ctrl = snapshot.control;
@@ -1101,17 +1100,13 @@ function renderEtf() {
 
     // 8. 份额5日 / 信号
     const shTd = tr.insertCell();
-    if (r.share_5d_pct !== null && r.share_5d_pct !== undefined) {
-      shTd.append(el("span", changeClass(r.share_5d_pct), signedPct(r.share_5d_pct, 2)));
-      if (r.share_signal && r.share_signal !== "—") {
-        shTd.append(" ", el("span", `badge ${shareSignalTone(r.share_signal)}`, r.share_signal));
-      }
-      if (r.share_1d_pct !== null && r.share_1d_pct !== undefined) {
-        shTd.append(el("span", "cell-sub", `1日份额 ${signedPct(r.share_1d_pct, 2)}`));
-      }
-    } else {
-      shTd.append(el("span", "muted", "—"));
+    shTd.append(el("span", changeClass(r.share_5d_pct), signedPct(r.share_5d_pct, 2)));
+    if (r.share_signal && r.share_signal !== "—") {
+      shTd.append(" ", el("span", `badge ${shareSignalTone(r.share_signal)}`, r.share_signal));
     }
+    shTd.append(el("span", "cell-sub", `1日份额 ${signedPct(r.share_1d_pct, 2)}`));
+    shTd.append(el("span", "cell-sub", `份额日 ${r.share_date || "暂无"}`));
+    shTd.title = `1日基期 ${r.share_prev1_date || "缺数"} · 5日基期 ${r.share_prev5_date || "缺数"}`;
 
     // 9. 重仓确认（Top10）
     const compTd = tr.insertCell();
@@ -1849,7 +1844,7 @@ function renderResilience() {
   const s = res.summary || {};
   const source = res.items || [];
   byId("res-summary").textContent =
-    `${s.start_date || "—"} ~ ${s.end_date || "—"}（走弱 ${s.down_days ?? 0} 日 / 走强 ${s.up_days ?? 0} 日）· 双命中 ${s.total ?? 0} 只（展示前 ${source.length} 只）`;
+    `${s.start_date || "—"} ~ ${s.end_date || "—"}（走弱 ${s.down_days ?? 0} 日 / 走强 ${s.up_days ?? 0} 日）· 双命中 ${s.total ?? 0} 只（可检索 ${source.length} 只）`;
 
   const topThemes = (s.top_themes || []).map((t) => {
     const chip = el("span", "watch-item");
@@ -1858,7 +1853,7 @@ function renderResilience() {
   });
   const thBox = byId("res-top-themes");
   thBox.hidden = topThemes.length === 0;
-  thBox.replaceChildren(el("span", "muted", "韧性集中方向："), ...topThemes);
+  thBox.replaceChildren(el("span", "muted", "排序前120只的集中方向："), ...topThemes);
 
   const query = state.resQuery.trim().toLowerCase();
   const filtered = source.filter((r) => {
@@ -1973,35 +1968,7 @@ function render() {
   renderEtf();
   renderValuation();
   renderEarnings();
-}
-
-async function refresh() {
-  const button = byId("refresh");
-  if (button.disabled) return;
-  button.disabled = true;
-  try {
-    const response = await fetch(`data/snapshot.json?v=${Date.now()}`, { cache: "no-store" });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const updated = await response.text();
-    if (snapshotText !== updated) {
-      const next = JSON.parse(updated);
-      if (!next.trade_date || next.market?.length !== 20 || !next.sectors) throw new Error("快照不完整");
-      if (!snapshot || next.trade_date >= snapshot.trade_date) {
-        snapshot = next;
-        render();
-        snapshotText = updated;
-      }
-    }
-    byId("dashboard").hidden = false;
-    byId("load-error").hidden = true;
-    const checked = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Shanghai" }).format(new Date());
-    byId("refresh-status").textContent = `${checked} 已检查`;
-  } catch {
-    byId("load-error").hidden = Boolean(snapshotText);
-    byId("refresh-status").textContent = "更新检查失败";
-  } finally {
-    button.disabled = false;
-  }
+  window.renderReviewTables(snapshot);
 }
 
 // Wire controls
@@ -2208,7 +2175,3 @@ byId("res-search").addEventListener("input", (e) => {
   state.resQuery = e.target.value;
   if (snapshot) renderResilience();
 });
-
-byId("refresh").addEventListener("click", refresh);
-refresh();
-setInterval(() => { if (!document.hidden) refresh(); }, 120_000);

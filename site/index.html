@@ -6,13 +6,16 @@
   <meta name="theme-color" content="#142f41">
   <title>A 股盘后总控与板块趋势看板</title>
   <link rel="stylesheet" href="dashboard.css">
+  <script defer src="freshness.js"></script>
+  <script defer src="watchlist.js"></script>
   <script defer src="dashboard.js"></script>
+  <script defer src="reader.js"></script>
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand-group">
-        <a class="brand" href="./">A 股盘后总控看板</a>
+        <a class="brand" href="index.html">A 股盘后总控看板</a>
         <span class="trade-pill">交易日 <time id="top-date">—</time></span>
       </div>
       <nav class="topnav" aria-label="板块导航">
@@ -28,8 +31,9 @@
         <a href="#sec-earnings">业绩断层</a>
       </nav>
       <div class="refresh-area">
+        <a class="dl-btn" href="guide.html">操作手册</a>
         <span id="refresh-status" role="status">正在读取快照</span>
-        <a class="dl-btn" id="download-excel" href="data/daily_report.xlsx" download="A股盘后汇总.xlsx" title="下载全量多表合一 Excel 工作簿">汇总 Excel</a>
+        <a class="dl-btn" id="download-excel" hidden href="data/daily_report.xlsx" download="A股盘后汇总.xlsx" title="下载全量多表合一 Excel 工作簿">汇总 Excel</a>
         <button id="refresh" type="button">刷新</button>
       </div>
     </div>
@@ -37,6 +41,11 @@
 
   <main>
     <noscript><p>启用 JavaScript 后可查看市场总控、NHNL、两融、情绪周期、板块趋势、隔日候选股、ETF 温度计、申万估值和业绩断层数据。</p></noscript>
+    <section id="fresh-panel" class="fresh-panel" aria-live="polite">
+      <strong id="fresh-title">正在核对盘后数据</strong>
+      <span id="fresh-detail"></span><span id="fresh-note"></span>
+      <button type="button" id="show-history" hidden>查看历史复盘</button>
+    </section>
     <p id="load-error" role="alert" hidden>暂时无法加载数据，请点击刷新重试。</p>
 
     <div id="dashboard" hidden>
@@ -419,6 +428,7 @@
       </section>
 
       <!-- 7. 隔日个股买点候选 (next_day_buy_candidates) -->
+      <section id="new-listings-panel" class="section panel" aria-label="短历史板块"></section>
       <section id="sec-candidates" class="section panel" aria-labelledby="cand-title">
         <div class="section-heading">
           <h2 id="cand-title">隔日个股买点候选（next_day_buy_candidates）</h2>
@@ -473,6 +483,7 @@
       </section>
 
       <!-- 7b. 指数抗跌/快涨韧性股池 -->
+      <section id="review-watchlist-panel" class="section panel" aria-label="候选名单跟踪"></section>
       <section id="sec-resilience" class="section panel" aria-labelledby="res-title" hidden>
         <div class="section-heading">
           <h2 id="res-title">指数抗跌 / 快涨韧性股池（双基准：上证指数 &amp; 科创50）</h2>

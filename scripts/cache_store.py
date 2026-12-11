@@ -103,12 +103,12 @@ def save_sw_history(payload: dict, cache_dir: Path = DEFAULT_CACHE_DIR) -> None:
     _atomic_write_gz(cache_dir / "sw_daily_10y.json.gz", payload)
 
 
-# ── Historical immutable VIP quarterly cache (.cache/vip/{name}_{period}.json.gz)
+# ── Complete, paginated VIP quarterly responses
 
 def load_vip_quarter(dataset: str, period: str, cache_dir: Path = DEFAULT_CACHE_DIR) -> list[dict] | None:
-    data = _read_gz(cache_dir / "vip" / f"{dataset}_{period}.json.gz")
+    data = _read_gz(cache_dir / "vip_paginated" / f"{dataset}_{period}.json.gz")
     return data if isinstance(data, list) else None
 
 
 def save_vip_quarter(dataset: str, period: str, rows: list[dict], cache_dir: Path = DEFAULT_CACHE_DIR) -> None:
-    _atomic_write_gz(cache_dir / "vip" / f"{dataset}_{period}.json.gz", rows)
+    _atomic_write_gz(cache_dir / "vip_paginated" / f"{dataset}_{period}.json.gz", rows)

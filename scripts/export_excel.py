@@ -324,7 +324,8 @@ def _etf_sheet(snapshot: dict) -> tuple[str, list[str], list[list]]:
         "ETF代码", "ETF名称", "风格", "细分方向", "观察角色", "技术状态标签", "统一执行动作", "建议仓位",
         "独立技术动作", "大盘闸门覆写", "收盘价", "当日%", "3日%", "5日%", "10日%", "5日超额%", "连赢天数",
         "均线排列", "站MA20", "距MA5%", "5日量比", "RSI6", "MACD",
-        "1日份额%", "5日份额%", "申赎资金信号", "重仓上涨占比%", "重仓主力(亿)", "重仓资金状态", "核心重仓Top3",
+        "份额数据日", "1日比较基期", "5日比较基期", "1日份额%", "5日份额%", "申赎资金信号",
+        "重仓上涨占比%", "重仓主力(亿)", "重仓资金状态", "核心重仓Top3",
     ]
     items = (snapshot.get("etf") or {}).get("items") or []
     rows = [
@@ -332,7 +333,8 @@ def _etf_sheet(snapshot: dict) -> tuple[str, list[str], list[list]]:
             r["ts_code"], r["name"], r["style"], r["direction"], r["role"], r["status"], r["action"], r["position"],
             r["native_action"], r["gate_override"], r["close"], r["pct_chg"], r["ret3"], r["ret5"], r["ret10"],
             r["excess5"], r["outperform_streak"], r["ma_pattern"], r["above_ma20"], r["dist_ma5_pct"],
-            r["amount_ratio5"], r["rsi6"], r["macd_state"], r.get("share_1d_pct"), r.get("share_5d_pct"),
+            r["amount_ratio5"], r["rsi6"], r["macd_state"], r.get("share_date"), r.get("share_prev1_date"),
+            r.get("share_prev5_date"), r.get("share_1d_pct"), r.get("share_5d_pct"),
             r.get("share_signal"), r.get("comp_up_ratio"), r.get("comp_inflow_yi"), r.get("comp_fund_state"),
             " / ".join(f"{c['name']}({c['pct_chg']:+.1f}%)" for c in (r.get("core_top3") or [])),
         ]
@@ -408,7 +410,8 @@ def _earnings_strategy_sheet(snapshot: dict) -> tuple[str, list[str], list[list]
         "PEG口径", "次日跳空高开%", "建议高开区间", "price_in异常", "前1周%", "前1月%",
         "现金头寸(亿)", "净现金头寸(亿)", "林奇FCF(亿)", "企业FCF(亿)", "信号依据",
     ]
-    items = (snapshot.get("earnings") or {}).get("strategy") or []
+    earnings = snapshot.get("earnings") or {}
+    items = earnings.get("strategy_full") or earnings.get("strategy") or []
     rows = [
         [
             r["signal"], r["dual_tag"], r["ts_code"], r["name"], r["industry"], r["ann_iso"], r["end_iso"],
@@ -427,7 +430,8 @@ def _cash_rich_sheet(snapshot: dict) -> tuple[str, list[str], list[list]]:
         "代码", "名称", "行业", "报告期", "总市值(亿)", "现金头寸(亿)", "净现金头寸(亿)",
         "经营现金流(亿)", "资本开支(亿)", "彼得林奇FCF(亿)", "企业FCF(亿)", "净利润同比%", "现金流同比%", "ROE%",
     ]
-    items = (snapshot.get("earnings") or {}).get("cash_rich") or []
+    earnings = snapshot.get("earnings") or {}
+    items = earnings.get("cash_rich_full") or earnings.get("cash_rich") or []
     rows = [
         [
             r["ts_code"], r["name"], r["industry"], r["end_iso"], r["total_mv_yi"], r["cash_pos_yi"],
@@ -467,7 +471,8 @@ def _resilience_sheet(snapshot: dict) -> tuple[str, list[str], list[list]]:
         "20日区间涨幅%", "当日%", "平均超额(pp)", "当日净流(亿)", "净流占成交%",
         "5日净流(亿)", "5日净流占流值%", "流通市值(亿)", "近期命中轨迹",
     ]
-    items = (snapshot.get("resilience") or {}).get("items") or []
+    resilience = snapshot.get("resilience") or {}
+    items = resilience.get("all_items") or resilience.get("items") or []
     rows = [
         [
             r["ts_code"], r["name"], r["industry"], "、".join(r.get("themes") or []),
@@ -478,6 +483,75 @@ def _resilience_sheet(snapshot: dict) -> tuple[str, list[str], list[list]]:
         for r in items
     ]
     return "14_指数抗跌快涨韧性池", headers, rows
+
+
+def _short_history_boards_sheet(snapshot: dict) -> tuple[str, list[str], list[list]]:
+    headers = [
+        "分类", "代码", "名称", "窗口首次", "已有交易日数",
+        "当日%", "3日%", "5日%", "题材涨停", "领涨股", "领涨股%",
+    ]
+    sectors = snapshot.get("sectors") or {}
+    rows: list[list] = []
+    for label, kind in (("新题材", "题材"), ("新概念", "概念")):
+        for item in (sectors.get(kind) or {}).get("new_items") or []:
+            rows.append([
+                label, item.get("code"), item.get("name"), item.get("first_date"),
+                item.get("available_days"), item.get("pct_today"), item.get("return3"),
+                item.get("return5"), item.get("limit_up"), item.get("leading"),
+                item.get("leading_pct"),
+            ])
+    return "15_短历史板块", headers, rows
+
+
+def _short_review_sheet(snapshot: dict) -> tuple[str, list[str], list[list]]:
+    headers = [
+        "交易日", "环境档位", "是否允许开仓", "完整候选池", "观察池(A/B/C)",
+        "新增", "连续", "退出", "比较状态", "比较范围", "规则版本",
+    ]
+    status_labels = {
+        "ok": "已与上一交易日比较", "first": "首日，无前日可比", "gap": "历史断档，不比较",
+        "incomplete_current": "当日候选池不完整", "incomplete_previous": "前日候选池不完整",
+        "archived": "已归档",
+    }
+    review = snapshot.get("review_history") or {}
+    rows = [
+        [
+            row.get("date"), row.get("regime_label"),
+            "允许" if row.get("entry_allowed") else "禁止",
+            row.get("pool_total"), row.get("watched"), row.get("new"), row.get("continued"), row.get("exited"),
+            status_labels.get(row.get("compare_status"), row.get("compare_status")),
+            row.get("scope_label"), row.get("rule_version"),
+        ]
+        for row in review.get("short_history") or []
+    ]
+    return "17_候选观察日志", headers, rows
+
+
+def _candidate_tracking_sheet(snapshot: dict) -> tuple[str, list[str], list[list]]:
+    headers = [
+        "记录类型", "信号日", "变化状态", "连续天数", "候选档位", "候选分", "最终动作",
+        "股票代码", "股票名称", "行业", "所属题材", "T+1交易日", "T+1收盘观察%",
+        "T+1状态", "T+3交易日", "T+3收盘观察%", "T+3状态", "收益口径说明", "风险标签",
+    ]
+    review = snapshot.get("review_history") or {}
+    trade_date = review.get("trade_date") or snapshot.get("trade_date")
+    combined: list[tuple[str, dict]] = []
+    combined.extend(("当日观察", {**row, "signal_date": trade_date}) for row in review.get("current_watchlist") or [])
+    combined.extend(("当日退出", {**row, "signal_date": row.get("signal_date") or review.get("previous_trade_date")})
+                    for row in review.get("exited") or [])
+    combined.extend(("到期复核", row) for row in review.get("recent_followups") or []
+                    if row.get("signal_date") != trade_date)
+    rows = [
+        [
+            record_type, row.get("signal_date"), row.get("change_state"), row.get("streak_days"),
+            row.get("tier"), row.get("score"), row.get("exec_action"), row.get("ts_code"), row.get("name"),
+            row.get("industry"), "、".join(row.get("themes") or []), row.get("t1_date"),
+            row.get("t1_return_pct"), row.get("t1_status"), row.get("t3_date"), row.get("t3_return_pct"),
+            row.get("t3_status"), row.get("return_note"), row.get("risk_flags"),
+        ]
+        for record_type, row in combined
+    ]
+    return "16_候选跟踪", headers, rows
 
 
 def export_combined_workbook(snapshot: dict, output_path: Path) -> Path:
@@ -504,20 +578,34 @@ def export_combined_workbook(snapshot: dict, output_path: Path) -> Path:
         sheets.append(_style_radar_sheet(snapshot))
     if snapshot.get("resilience"):
         sheets.append(_resilience_sheet(snapshot))
+    sectors = snapshot.get("sectors") or {}
+    if any((sectors.get(k) or {}).get("new_items") is not None for k in ("概念", "题材")):
+        sheets.append(_short_history_boards_sheet(snapshot))
+    if snapshot.get("review_history"):
+        sheets.append(_candidate_tracking_sheet(snapshot))
+        sheets.append(_short_review_sheet(snapshot))
     write_xlsx(output_path, sheets)
     return output_path
 
 
 def export_four_workbooks(snapshot: dict, output_dir: Path) -> list[Path]:
     tag = str(snapshot.get("trade_date") or "").replace("-", "")
+    board_sheets = [
+        _board_sheet(snapshot, "行业", "行业板块"),
+        _board_sheet(snapshot, "概念", "概念板块"),
+        _theme_sheet(snapshot),
+    ]
+    sectors = snapshot.get("sectors") or {}
+    if any((sectors.get(k) or {}).get("new_items") is not None for k in ("概念", "题材")):
+        board_sheets.append(_short_history_boards_sheet(snapshot))
+    candidate_sheets = [_candidates_sheet(snapshot)]
+    if snapshot.get("review_history"):
+        candidate_sheets.append(_candidate_tracking_sheet(snapshot))
+        candidate_sheets.append(_short_review_sheet(snapshot))
     files = [
         (output_dir / f"市场环境监控表_{tag}.xlsx", [_control_sheet(snapshot), _market_sheet(snapshot), _ladder_sheet(snapshot)]),
-        (output_dir / f"dc_board_trend_analysis_{tag}.xlsx", [
-            _board_sheet(snapshot, "行业", "行业板块"),
-            _board_sheet(snapshot, "概念", "概念板块"),
-            _theme_sheet(snapshot),
-        ]),
-        (output_dir / f"next_day_buy_candidates_{tag}.xlsx", [_candidates_sheet(snapshot)]),
+        (output_dir / f"dc_board_trend_analysis_{tag}.xlsx", board_sheets),
+        (output_dir / f"next_day_buy_candidates_{tag}.xlsx", candidate_sheets),
         (output_dir / f"核心ETF决策表_{tag}.xlsx", [_control_sheet(snapshot), _etf_sheet(snapshot)]),
     ]
     if snapshot.get("nhnl") or snapshot.get("margin"):
