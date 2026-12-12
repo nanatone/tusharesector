@@ -556,6 +556,29 @@ def _candidate_tracking_sheet(snapshot: dict) -> tuple[str, list[str], list[list
     return "16_候选跟踪", headers, rows
 
 
+def _trend_breakout_sheet(snapshot: dict) -> tuple[str, list[str], list[list]]:
+    headers = [
+        "信号类型", "趋势分", "代码", "名称", "行业", "风格", "最终动作", "原技术建议",
+        "收盘价", "当日%", "成交额(亿)", "20日量比", "流通市值(亿)", "市值档位",
+        "距MA20%", "前60日振幅%", "20日%", "60日%", "20日RS(沪深300)", "60日RS(沪深300)",
+        "当日净流(亿)", "5日净流(亿)", "新高/突破标注", "估值与基本面标签", "风险标签",
+    ]
+    tb = snapshot.get("trend_breakout") or {}
+    rows = [
+        [
+            r.get("signal"), r.get("score"), r.get("ts_code"), r.get("name"),
+            r.get("industry"), r.get("style"), r.get("exec_action"), r.get("native_action"),
+            r.get("close"), r.get("pct_chg"), r.get("amount_yi"), r.get("vr20"),
+            r.get("circ_mv_yi"), r.get("mv_tier"), r.get("dist_ma20_pct"), r.get("base_amp_60d"),
+            r.get("ret20"), r.get("ret60"), r.get("rs20_hs300"), r.get("rs60_hs300"),
+            r.get("inflow_yi"), r.get("d5_inflow_yi"), "、".join(r.get("nh_flags") or []),
+            "、".join(r.get("fund_tags") or []) or "—", r.get("risk_flags"),
+        ]
+        for r in tb.get("items") or []
+    ]
+    return "18_全市场趋势突破", headers, rows
+
+
 def export_combined_workbook(snapshot: dict, output_path: Path) -> Path:
     sheets = [
         _control_sheet(snapshot),
@@ -586,6 +609,8 @@ def export_combined_workbook(snapshot: dict, output_path: Path) -> Path:
     if snapshot.get("review_history"):
         sheets.append(_candidate_tracking_sheet(snapshot))
         sheets.append(_short_review_sheet(snapshot))
+    if snapshot.get("trend_breakout"):
+        sheets.append(_trend_breakout_sheet(snapshot))
     write_xlsx(output_path, sheets)
     return output_path
 
@@ -616,13 +641,15 @@ def export_four_workbooks(snapshot: dict, output_dir: Path) -> list[Path]:
         files.append((output_dir / f"申万行业PEPB估值_{tag}.xlsx", [_sw_valuation_sheet(snapshot)]))
     if snapshot.get("earnings"):
         files.append((output_dir / f"净利润断层与现金富裕_{tag}.xlsx", [_earnings_strategy_sheet(snapshot), _cash_rich_sheet(snapshot)]))
-    if snapshot.get("style_radar") or snapshot.get("resilience"):
+    if snapshot.get("style_radar") or snapshot.get("resilience") or snapshot.get("trend_breakout"):
         extra = []
         if snapshot.get("style_radar"):
             extra.append(_style_radar_sheet(snapshot))
         if snapshot.get("resilience"):
             extra.append(_resilience_sheet(snapshot))
-        files.append((output_dir / f"风格雷达与韧性股池_{tag}.xlsx", extra))
+        if snapshot.get("trend_breakout"):
+            extra.append(_trend_breakout_sheet(snapshot))
+        files.append((output_dir / f"风格雷达与韧性趋势池_{tag}.xlsx", extra))
     out: list[Path] = []
     for path, sheets in files:
         write_xlsx(path, sheets)

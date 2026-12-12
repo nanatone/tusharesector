@@ -26,6 +26,7 @@
         <a href="#sec-boards">板块趋势</a>
         <a href="#sec-themes">题材预判</a>
         <a href="#sec-candidates">隔日候选</a>
+        <a href="#sec-breakout">趋势突破</a>
         <a href="#sec-etf">ETF温度计</a>
         <a href="#sec-valuation">申万估值</a>
         <a href="#sec-earnings">业绩断层</a>
@@ -532,6 +533,84 @@
         </div>
         <div class="table-footer" id="res-footer"></div>
         <p class="method">在近 20 个交易日内，以「上证指数」与「科创50」为双基准：仅纳入同时具备“指数走弱日抗跌（双指数均不涨时跑赢二者）”与“指数走强日快涨（双指数任一上涨时同时跑赢二者）”的非 ST 标的，按抗跌次数、快涨次数、区间涨幅与平均超额综合排序。</p>
+      </section>
+
+      <!-- 7c. 全市场趋势突破雷达（机构慢牛 / 平台突破 / QMT 盲区扩池） -->
+      <section id="sec-breakout" class="section panel" aria-labelledby="tb-title" hidden>
+        <div class="section-heading">
+          <h2 id="tb-title">全市场趋势突破雷达（机构慢牛 / 平台突破 / QMT 池外盲区）</h2>
+          <div class="period" id="tb-summary">—</div>
+        </div>
+
+        <div class="tb-kpis" id="tb-kpis"></div>
+
+        <div class="qmt-bar">
+          <div class="qmt-bar-group">
+            <input type="file" id="qmt-pool-file" accept=".txt,.csv,.py" hidden>
+            <button type="button" class="expand-btn" id="qmt-import-btn" title="读取本地 QMT R10_5 配置文件（支持 GBK/UTF-8），纯浏览器内存解析绝不上传">导入本地 QMT 池比对盲区</button>
+            <span id="qmt-pool-status" class="cell-sub">未导入 QMT 池（纯本机解析，绝不上传）</span>
+            <label class="toggle-check" id="qmt-blindspot-wrap" hidden><input type="checkbox" id="qmt-blindspot-only"> 仅看 QMT 池外盲区</label>
+            <button type="button" class="expand-btn" id="qmt-clear-btn" hidden>清除</button>
+          </div>
+          <div class="qmt-bar-group">
+            <button type="button" class="expand-btn" id="tb-copy-r105-pool" title="按 R10_5 EMBEDDED_STOCK_POOL_TEXT 格式（非创业板/创业板，每行10只）复制当前筛选结果">复制 R10_5 股票池段</button>
+            <button type="button" class="expand-btn" id="tb-copy-r105-sector" title="按 R10_5 板块|代码1,代码2,... 格式复制（并标注不足5只的行业）">复制 R10_5 板块行</button>
+            <button type="button" class="expand-btn" id="tb-copy-bare" title="复制纯6位代码列表，可直接粘贴到看盘软件自选股">复制纯6位代码</button>
+            <span id="tb-copy-status" class="cell-sub"></span>
+          </div>
+        </div>
+
+        <div class="watch-list" id="tb-top-industries" style="margin-bottom:10px;"></div>
+
+        <div class="controls-bar">
+          <div class="switcher" role="group" aria-label="突破信号筛选">
+            <button type="button" data-tb-sig="all" aria-pressed="true">全部信号</button>
+            <button type="button" data-tb-sig="fresh" aria-pressed="false">仅新触发(1-5)</button>
+            <button type="button" data-tb-sig="首次120日突破" aria-pressed="false">首次120日突破</button>
+            <button type="button" data-tb-sig="250日新高趋势" aria-pressed="false">250日新高</button>
+            <button type="button" data-tb-sig="首次60日突破" aria-pressed="false">首次60日突破</button>
+            <button type="button" data-tb-sig="平台蓄势起爆" aria-pressed="false">平台蓄势起爆</button>
+            <button type="button" data-tb-sig="多头缩量回踩" aria-pressed="false">多头缩量回踩</button>
+            <button type="button" data-tb-sig="多头主升延续" aria-pressed="false">多头主升延续</button>
+          </div>
+          <div class="switcher" role="group" aria-label="市值档位筛选">
+            <button type="button" data-tb-mv="all" aria-pressed="true">全部市值</button>
+            <button type="button" data-tb-mv="大盘白马≥100亿" aria-pressed="false">≥100亿白马</button>
+            <button type="button" data-tb-mv="中盘20-100亿" aria-pressed="false">20~100亿中盘</button>
+            <button type="button" data-tb-mv="中小盘<20亿" aria-pressed="false">&lt;20亿</button>
+          </div>
+          <div class="switcher" role="group" aria-label="趋势突破排序">
+            <button type="button" data-tb-sort="default" aria-pressed="true">综合质量</button>
+            <button type="button" data-tb-sort="score" aria-pressed="false">趋势分</button>
+            <button type="button" data-tb-sort="rs60" aria-pressed="false">60日RS</button>
+            <button type="button" data-tb-sort="vr20" aria-pressed="false">20日量比</button>
+            <button type="button" data-tb-sort="tight" aria-pressed="false">平台紧致度</button>
+            <button type="button" data-tb-sort="mv" aria-pressed="false">流通市值</button>
+          </div>
+          <div class="filter-inline">
+            <input type="search" id="tb-search" class="search-input" placeholder="搜索代码/股票/行业/标签…">
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="compact-table" aria-label="全市场趋势突破雷达">
+            <thead>
+              <tr>
+                <th scope="col">股票 / 行业 / 市值</th>
+                <th scope="col">突破信号 / 趋势分</th>
+                <th scope="col">统一执行动作</th>
+                <th scope="col">价格 / 当日 / 成交</th>
+                <th scope="col">均线结构 / 平台</th>
+                <th scope="col">20日 / 60日 &amp; RS</th>
+                <th scope="col">当日 / 5日主力</th>
+                <th scope="col">基本面与风险</th>
+              </tr>
+            </thead>
+            <tbody id="tb-rows"></tbody>
+          </table>
+        </div>
+        <div class="table-footer" id="tb-footer"></div>
+        <p class="method">全市场 5,500+ 只非 ST 个股每日自动扫描（要求日成交额 ≥ 2 亿元、满 126 日历史、完整多头排列 C &gt; MA20 &gt; MA60 &gt; MA120 且 MA20 上行 / MA60 走平向上），专门捕捉短线题材榜容易漏掉的机构慢牛、窄幅平台起爆、60/120/250 日新高突破与缩量回踩 MA20 二买机会；执行动作服从总控与科技/非科技风格双闸门。本地导入 QMT 池文件仅在浏览器内存中比对并保存在本机 localStorage，绝不上传云端。</p>
       </section>
 
       <!-- 8. 核心 ETF 温度计与极简决策表 -->

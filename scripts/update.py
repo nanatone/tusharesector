@@ -1154,12 +1154,31 @@ def collect(token: str, nhnl_days: list[str]) -> dict:
         limit_pools=limit_pools,
     )
     analytics.apply_style_gates(snapshot["control"], style_radar["gates"], snapshot["etf"]["items"], snapshot["candidates"]["items"])
+    trend_breakout = analytics_extra.build_trend_breakout_radar(
+        all_days=nhnl_days,
+        daily_ohlc_by_day=daily_ohlc_270,
+        stock_basic_map=stock_basic_map,
+        daily_basic_latest=daily_basic_latest,
+        moneyflow_dc_latest=moneyflow_dc_latest,
+        moneyflow_ths_latest=moneyflow_ths_latest,
+        hs300_series=hs300_series,
+        control=snapshot["control"],
+        style_gates=style_radar["gates"],
+        valuation_data=valuation_data,
+        earnings_data=earnings_data,
+        margin_data=margin_data,
+        theme_cons_map=theme_cons_map,
+        top_themes_meta=top_themes_meta,
+    )
     snapshot["style_radar"] = style_radar
     snapshot["resilience"] = resilience
+    snapshot["trend_breakout"] = trend_breakout
     rs = resilience["summary"]
+    tb = trend_breakout["summary"]
     print(
         f"风格雷达：{style_radar['judgement']}（样本 {style_radar['stock_universe_count']} 股 + 32 ETF）· "
-        f"韧性股池：双命中 {rs['total']} 只（走弱 {rs['down_days']} 日 / 走强 {rs['up_days']} 日）",
+        f"韧性股池：双命中 {rs['total']} 只（走弱 {rs['down_days']} 日 / 走强 {rs['up_days']} 日）· "
+        f"趋势突破雷达：{tb['total']} 只（首次120日 {tb['signal_counts']['首次120日突破']} / 250日新高 {tb['signal_counts']['250日新高趋势']} / 回踩 {tb['signal_counts']['多头缩量回踩']}）",
         flush=True,
     )
     return snapshot
@@ -1223,6 +1242,7 @@ def main() -> None:
         print(f"保留较新交易日 {current}")
         return
     if (current == latest and existing.get("schema_version") == SCHEMA_VERSION and
+            "trend_breakout" in existing and
             (archive_dir / archive_name).is_file() and publication.complete(OUTPUT.parent, existing)):
         generated = datetime.fromisoformat(existing["generated_at"])
         late_cutoff = datetime.fromisoformat(latest + "T21:13:00+08:00")

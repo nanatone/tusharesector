@@ -2169,3 +2169,411 @@ def build_resilience_pool(
         },
         "items": kept_items,
     }
+
+
+# ── 7. Full-Market Institutional Trend Breakout Radar (Zero Extra API Calls) ─
+
+BREAKOUT_SIGNAL_ORDER = (
+    "首次120日突破",
+    "250日新高趋势",
+    "首次60日突破",
+    "平台蓄势起爆",
+    "多头缩量回踩",
+    "多头主升延续",
+)
+BREAKOUT_SIGNAL_RANK = {name: i + 1 for i, name in enumerate(BREAKOUT_SIGNAL_ORDER)}
+BREAKOUT_BASE_SCORES = {
+    "首次120日突破": 46.0,
+    "250日新高趋势": 44.0,
+    "平台蓄势起爆": 42.0,
+    "首次60日突破": 39.0,
+    "多头缩量回踩": 38.0,
+    "多头主升延续": 34.0,
+}
+
+
+def build_trend_breakout_radar(
+    all_days: list[str],
+    daily_ohlc_by_day: dict[str, dict[str, list[float]]],
+    stock_basic_map: dict[str, dict],
+    daily_basic_latest: dict[str, dict],
+    moneyflow_dc_latest: dict[str, dict],
+    moneyflow_ths_latest: dict[str, dict],
+    hs300_series: list[dict],
+    *,
+    control: dict | None = None,
+    style_gates: dict | None = None,
+    valuation_data: dict | None = None,
+    earnings_data: dict | None = None,
+    margin_data: dict | None = None,
+    theme_cons_map: dict[str, list[dict]] | None = None,
+    top_themes_meta: dict[str, dict] | None = None,
+    min_amount_yi: float = 2.0,
+    max_items: int = 200,
+) -> dict:
+    """Scan all 5,500+ A-shares for institutional MA-aligned breakouts & pullbacks (zero extra API calls)."""
+    valid_days = [d for d in all_days if d in daily_ohlc_by_day]
+    if not valid_days:
+        return {
+            "summary": {
+                "trade_date": "",
+                "min_amount_yi": min_amount_yi,
+                "scanned_liquid": 0,
+                "total": 0,
+                "shown": 0,
+                "signal_counts": {k: 0 for k in BREAKOUT_SIGNAL_ORDER},
+                "mv_counts": {},
+                "top_industries": [],
+            },
+            "items": [],
+        }
+
+    latest_day = valid_days[-1]
+    window_days = valid_days[-261:]
+    min_amt_qian = min_amount_yi * 100_000.0
+
+    # Benchmark HS300 20d / 60d returns for Relative Strength (RS)
+    hs_sorted = sorted(
+        (r for r in (hs300_series or []) if str(r.get("trade_date", "")) <= latest_day and analytics.opt_float(r.get("close"))),
+        key=lambda r: str(r["trade_date"]),
+    )
+    hs_ret20 = None
+    hs_ret60 = None
+    if len(hs_sorted) >= 21:
+        c_end = float(hs_sorted[-1]["close"])
+        c20 = float(hs_sorted[-21]["close"])
+        if c20 > 0:
+            hs_ret20 = (c_end / c20 - 1.0) * 100.0
+    if len(hs_sorted) >= 61:
+        c_end = float(hs_sorted[-1]["close"])
+        c60 = float(hs_sorted[-61]["close"])
+        if c60 > 0:
+            hs_ret60 = (c_end / c60 - 1.0) * 100.0
+
+    # Cross-table enrichment lookups
+    low_val_names: dict[str, str] = {}
+    for lv_rows in ((valuation_data or {}).get("levels") or {}).values():
+        for row in lv_rows or []:
+            nm = str(row.get("name") or "").strip()
+            if not nm:
+                continue
+            if row.get("double_low"):
+                low_val_names[nm] = "行业双低"
+            elif row.get("zone") in {"极低估", "低估"} and nm not in low_val_names:
+                low_val_names[nm] = f"行业{row['zone']}"
+
+    cash_rich_codes = {str(r.get("ts_code") or "") for r in ((earnings_data or {}).get("cash_rich") or [])}
+    gap_focus_codes = {
+        str(r.get("ts_code") or "")
+        for r in ((earnings_data or {}).get("strategy") or [])
+        if any(k in str(r.get("signal") or "") for k in ("重点", "关注"))
+    }
+    margin_risk_map = {
+        str(r.get("ts_code") or ""): str(r.get("risk_level") or "")
+        for r in ((margin_data or {}).get("high_risk_stocks") or [])
+        if r.get("risk_level") in {"高风险", "中高风险"}
+    }
+
+    stock_themes: dict[str, list[str]] = defaultdict(list)
+    for tcode, cons_rows in (theme_cons_map or {}).items():
+        tname = str(((top_themes_meta or {}).get(tcode) or {}).get("name") or "").strip()
+        if not tname:
+            continue
+        for crow in cons_rows:
+            sc = str(crow.get("ts_code") or "").strip()
+            if sc and tname not in stock_themes[sc]:
+                stock_themes[sc].append(tname)
+
+    def _match_val_tag(industry: str) -> str:
+        if not industry:
+            return ""
+        if industry in low_val_names:
+            return low_val_names[industry]
+        for nm, tag in low_val_names.items():
+            if len(nm) >= 2 and (nm in industry or industry in nm):
+                return tag
+        return ""
+
+    latest_map = daily_ohlc_by_day.get(latest_day, {})
+    liquid_codes = [
+        code for code, rec in latest_map.items()
+        if rec and float(rec[6]) >= min_amt_qian and float(rec[3]) > 0
+    ]
+
+    # Pre-collect series only for liquid stocks active today (fast: ~1500 stocks x 260 days)
+    liquid_set = set(liquid_codes)
+    per_code: dict[str, list[list[float]]] = {c: [] for c in liquid_codes}
+    for d in window_days:
+        day_map = daily_ohlc_by_day.get(d)
+        if not day_map:
+            continue
+        for c in liquid_set:
+            rec = day_map.get(c)
+            if rec is not None and rec[3] > 0:
+                per_code[c].append(rec)
+
+    global_entry_allowed = True if control is None else bool(control.get("entry_allowed", True))
+    gates_map = style_gates or {}
+
+    rows: list[dict] = []
+    signal_counts: dict[str, int] = {k: 0 for k in BREAKOUT_SIGNAL_ORDER}
+    mv_counts: Counter = Counter()
+    ind_counts: Counter = Counter()
+
+    for code, series in per_code.items():
+        if len(series) < 126:
+            continue
+        sb = stock_basic_map.get(code) or {}
+        name = str(sb.get("name") or code)
+        if analytics.is_st_name(name):
+            continue
+
+        closes = [float(r[3]) for r in series]
+        highs = [float(r[1]) for r in series]
+        lows = [float(r[2]) for r in series]
+        amts = [float(r[6]) for r in series]
+        o, h, l, c, pc, pct, amt_qian = (float(x) for x in series[-1])
+
+        ma20 = sum(closes[-20:]) / 20.0
+        ma60 = sum(closes[-60:]) / 60.0
+        ma120 = sum(closes[-120:]) / 120.0
+        ma20_p5 = sum(closes[-25:-5]) / 20.0
+        ma60_p5 = sum(closes[-65:-5]) / 60.0
+        if not (c > ma20 > ma60 > ma120 and ma20 > ma20_p5 and ma60 >= ma60_p5):
+            continue
+
+        avg_amt20 = sum(amts[-21:-1]) / 20.0
+        if avg_amt20 <= 0:
+            continue
+        vr20 = amt_qian / avg_amt20
+        amt_yi = amt_qian / 100_000.0
+        avg_amt5_yi = (sum(amts[-5:]) / 5.0) / 100_000.0
+        dist_ma20 = (c / ma20 - 1.0) * 100.0
+        ma_spread = (ma20 / ma120 - 1.0) * 100.0
+        close_pos = (c - l) / (h - l) if h > l else 1.0
+
+        h60 = max(highs[-61:-1])
+        h120 = max(highs[-121:-1])
+        has_250 = len(highs) >= 200
+        h250 = max(highs[-251:-1]) if len(highs) >= 251 else max(highs[:-1])
+
+        prev5_120 = any(closes[-k] > max(highs[-120 - k:-k]) for k in range(2, 7) if len(highs) > 120 + k)
+        prev5_60 = any(closes[-k] > max(highs[-60 - k:-k]) for k in range(2, 7) if len(highs) > 60 + k)
+        base_high = max(highs[-65:-5])
+        base_low = min(lows[-65:-5])
+        base_amp = ((base_high / base_low) - 1.0) * 100.0 if base_low > 0 else 999.0
+
+        broke60_ago = next(
+            (k - 1 for k in range(2, 21) if len(highs) > 60 + k and closes[-k] > max(highs[-60 - k:-k])),
+            None,
+        )
+        broke120_ago = next(
+            (k - 1 for k in range(2, 12) if len(highs) > 120 + k and closes[-k] > max(highs[-120 - k:-k])),
+            None,
+        )
+
+        dist_h60 = (c / h60 - 1.0) * 100.0 if h60 > 0 else -99.0
+        dist_h120 = (c / h120 - 1.0) * 100.0 if h120 > 0 else -99.0
+
+        signal = None
+        breakout_days_ago = 0
+        if c > h120 and not prev5_120 and vr20 >= 1.2 and dist_ma20 <= 12.0 and pct > 0:
+            signal = "首次120日突破"
+            breakout_days_ago = 0
+        elif has_250 and c > h250 and dist_ma20 <= 15.0 and vr20 >= 0.9 and pct > 0 and close_pos >= 0.45:
+            signal = "250日新高趋势"
+            breakout_days_ago = 0
+        elif c > h60 and not prev5_60 and vr20 >= 1.2 and dist_ma20 <= 10.0 and pct > 0:
+            signal = "首次60日突破"
+            breakout_days_ago = 0
+        elif (
+            base_amp <= 25.0 and vr20 >= 1.45 and pct >= 0.8 and dist_ma20 <= 5.5
+            and close_pos >= 0.55 and (-4.0 <= dist_h120 <= 0.0 or -3.0 <= dist_h60 <= 0.0)
+        ):
+            signal = "平台蓄势起爆"
+            breakout_days_ago = 0
+        elif broke60_ago is not None and 0.0 <= dist_ma20 <= 3.5 and l <= ma20 * 1.02 and vr20 <= 0.95 and pct >= -2.5:
+            signal = "多头缩量回踩"
+            breakout_days_ago = broke60_ago
+        elif broke120_ago is not None and avg_amt5_yi >= 3.0 and 0.0 < dist_ma20 <= 8.0 and pct >= -3.0:
+            signal = "多头主升延续"
+            breakout_days_ago = broke120_ago
+
+        if not signal:
+            continue
+
+        industry = str(sb.get("industry") or "")
+        themes = stock_themes.get(code, [])[:3]
+        style = "科技" if _contains_tech_keyword(" ".join([name, industry, *themes])) else "非科技"
+
+        ret20 = round((c / closes[-21] - 1.0) * 100.0, 2) if closes[-21] > 0 else None
+        ret60 = round((c / closes[-61] - 1.0) * 100.0, 2) if closes[-61] > 0 else None
+        rs20 = round(ret20 - hs_ret20, 2) if (ret20 is not None and hs_ret20 is not None) else None
+        rs60 = round(ret60 - hs_ret60, 2) if (ret60 is not None and hs_ret60 is not None) else None
+
+        dc_mf = moneyflow_dc_latest.get(code, {})
+        ths_mf = moneyflow_ths_latest.get(code, {})
+        db = daily_basic_latest.get(code, {})
+        day_flow_wan = dc_mf.get("net_amount") if dc_mf.get("net_amount") is not None else ths_mf.get("net_amount")
+        d5_wan = ths_mf.get("net_d5_amount")
+        inflow_yi = round(day_flow_wan / 10000.0, 2) if day_flow_wan is not None else None
+        d5_inflow_yi = round(d5_wan / 10000.0, 2) if d5_wan is not None else None
+        circ_mv_wan = db.get("circ_mv")
+        circ_mv_yi = round(circ_mv_wan / 10000.0, 1) if circ_mv_wan else None
+        if circ_mv_yi is None:
+            mv_tier = "未分类"
+        elif circ_mv_yi >= 100.0:
+            mv_tier = "大盘白马≥100亿"
+        elif circ_mv_yi >= 20.0:
+            mv_tier = "中盘20-100亿"
+        else:
+            mv_tier = "中小盘<20亿"
+
+        nh_flags: list[str] = []
+        if has_250 and c > h250:
+            nh_flags.append("250日新高")
+        if c > h120:
+            nh_flags.append("120日新高")
+        elif c > h60:
+            nh_flags.append("60日新高")
+        elif signal == "平台蓄势起爆":
+            nh_flags.append("紧贴平台高点")
+        elif breakout_days_ago > 0:
+            nh_flags.append(f"{breakout_days_ago}日前破高")
+
+        val_tag = _match_val_tag(industry)
+        fund_tags: list[str] = []
+        if val_tag:
+            fund_tags.append(val_tag)
+        if code in cash_rich_codes:
+            fund_tags.append("现金流富裕")
+        if code in gap_focus_codes:
+            fund_tags.append("业绩断层")
+
+        risk_flags: list[str] = []
+        if code in margin_risk_map:
+            risk_flags.append(f"两融{margin_risk_map[code]}")
+        if dist_ma20 > 10.0:
+            risk_flags.append("乖离偏大")
+        if vr20 >= 2.2 and close_pos < 0.4:
+            risk_flags.append("放量上影")
+
+        # Institutional quality score (0-100)
+        score = BREAKOUT_BASE_SCORES[signal]
+        if base_amp <= 18.0:
+            score += 14.0
+        elif base_amp <= 25.0:
+            score += 10.0
+        elif base_amp <= 35.0:
+            score += 5.0
+
+        if signal == "多头缩量回踩":
+            score += 10.0 if vr20 <= 0.85 else 6.0
+        elif vr20 >= 1.6:
+            score += 12.0
+        elif vr20 >= 1.2:
+            score += 8.0
+        elif vr20 >= 1.0:
+            score += 4.0
+
+        if rs60 is not None:
+            score += _clip(rs60 * 0.35, -4.0, 9.0)
+        if rs20 is not None:
+            score += _clip(rs20 * 0.35, -3.0, 5.0)
+        if d5_inflow_yi is not None and d5_inflow_yi > 0:
+            score += 6.0
+        if inflow_yi is not None and inflow_yi > 0:
+            score += 4.0
+        if val_tag:
+            score += 4.0
+        if code in cash_rich_codes:
+            score += 4.0
+        if code in gap_focus_codes:
+            score += 4.0
+        if code in margin_risk_map:
+            score -= 8.0
+        if dist_ma20 > 10.0:
+            score -= 6.0
+        score = round(_clip(score, 0.0, 100.0), 1)
+
+        if signal in {"首次120日突破", "首次60日突破", "平台蓄势起爆"}:
+            native_action = "突破启动·重点跟踪"
+        elif signal == "250日新高趋势":
+            native_action = "强势主升·不追高" if dist_ma20 > 8.0 else "新高趋势·逢分歧跟踪"
+        elif signal == "多头缩量回踩":
+            native_action = "贴线低吸·观察承接"
+        else:
+            native_action = "趋势持有·等回踩MA20"
+
+        exec_action = native_action
+        gate_override = False
+        if not global_entry_allowed:
+            exec_action = "仅入观察池·总控禁开新仓"
+            gate_override = True
+        else:
+            sg = gates_map.get(style)
+            if sg is not None and not sg.get("entry_allowed", True):
+                exec_action = f"仅入观察池·{style}风格禁开"
+                gate_override = True
+
+        signal_counts[signal] += 1
+        mv_counts[mv_tier] += 1
+        if industry:
+            ind_counts[industry] += 1
+
+        rows.append({
+            "ts_code": code,
+            "name": name,
+            "industry": industry,
+            "style": style,
+            "themes": themes,
+            "signal": signal,
+            "signal_rank": BREAKOUT_SIGNAL_RANK[signal],
+            "score": score,
+            "close": round(c, 2),
+            "pct_chg": round(pct, 2),
+            "amount_yi": round(amt_yi, 2),
+            "vr20": round(vr20, 2),
+            "circ_mv_yi": circ_mv_yi,
+            "mv_tier": mv_tier,
+            "dist_ma20_pct": round(dist_ma20, 2),
+            "base_amp_60d": round(base_amp, 1),
+            "ma_spread_pct": round(ma_spread, 1),
+            "ret20": ret20,
+            "ret60": ret60,
+            "rs20_hs300": rs20,
+            "rs60_hs300": rs60,
+            "inflow_yi": inflow_yi,
+            "d5_inflow_yi": d5_inflow_yi,
+            "breakout_days_ago": breakout_days_ago,
+            "nh_flags": nh_flags,
+            "fund_tags": fund_tags,
+            "risk_flags": "、".join(risk_flags) if risk_flags else "—",
+            "native_action": native_action,
+            "exec_action": exec_action,
+            "gate_override": gate_override,
+        })
+
+    rows.sort(
+        key=lambda r: (
+            0 if r["signal_rank"] <= 5 else 1,
+            -r["score"],
+            r["signal_rank"],
+            -r["amount_yi"],
+            r["ts_code"],
+        )
+    )
+    kept = rows[:max_items] if max_items and max_items > 0 else rows
+    return {
+        "summary": {
+            "trade_date": analytics.iso_date(latest_day),
+            "min_amount_yi": min_amount_yi,
+            "scanned_liquid": len(liquid_codes),
+            "total": len(rows),
+            "shown": len(kept),
+            "signal_counts": signal_counts,
+            "mv_counts": dict(mv_counts),
+            "top_industries": [{"name": k, "count": v} for k, v in ind_counts.most_common(8)],
+        },
+        "items": kept,
+    }
