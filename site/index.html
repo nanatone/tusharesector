@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#142f41">
   <title>A 股盘后总控与板块趋势看板</title>
-  <link rel="stylesheet" href="dashboard.css?v=20261212b">
-  <script defer src="freshness.js?v=20261212b"></script>
-  <script defer src="watchlist.js?v=20261212b"></script>
-  <script defer src="dashboard.js?v=20261212b"></script>
-  <script defer src="reader.js?v=20261212b"></script>
+  <link rel="stylesheet" href="dashboard.css?v=20261212c">
+  <script defer src="freshness.js?v=20261212c"></script>
+  <script defer src="watchlist.js?v=20261212c"></script>
+  <script defer src="dashboard.js?v=20261212c"></script>
+  <script defer src="reader.js?v=20261212c"></script>
 </head>
 <body>
   <header class="topbar">
@@ -27,6 +27,7 @@
         <a href="#sec-themes">题材预判</a>
         <a href="#sec-candidates">隔日候选</a>
         <a href="#sec-breakout">趋势突破</a>
+        <a href="#sec-four-red">四红首日</a>
         <a href="#sec-etf">ETF温度计</a>
         <a href="#sec-valuation">申万估值</a>
         <a href="#sec-earnings">业绩断层</a>
@@ -611,6 +612,77 @@
         </div>
         <div class="table-footer" id="tb-footer"></div>
         <p class="method">全市场 5,500+ 只非 ST 个股每日自动扫描（要求日成交额 ≥ 2 亿元、满 126 日历史、完整多头排列 C &gt; MA20 &gt; MA60 &gt; MA120 且 MA20 上行 / MA60 走平向上），专门捕捉短线题材榜容易漏掉的机构慢牛、窄幅平台起爆、60/120/250 日新高突破与缩量回踩 MA20 二买机会；执行动作服从总控与科技/非科技风格双闸门。本地导入 QMT 池文件仅在浏览器内存中比对并保存在本机 localStorage，绝不上传云端。</p>
+      </section>
+
+      <!-- 7d. 全市场四红首日扫描（4RED / hc4_P1 日线口径） -->
+      <section id="sec-four-red" class="section panel" aria-labelledby="fr-title" hidden>
+        <div class="section-heading">
+          <h2 id="fr-title">四红首日扫描（4RED · 全市场日线 P0 初筛）</h2>
+          <div class="period" id="fr-summary">—</div>
+        </div>
+
+        <div class="review-kpis" id="fr-kpis"></div>
+
+        <div class="qmt-bar">
+          <div class="qmt-bar-group">
+            <button type="button" class="expand-btn" id="fr-qmt-import-btn" title="与趋势突破雷达共享同一本机 QMT 池，纯浏览器内存解析绝不上传">导入本地 QMT 池比对盲区</button>
+            <span id="fr-qmt-status" class="cell-sub">未导入 QMT 池（纯本机解析，绝不上传）</span>
+            <label class="toggle-check" id="fr-blindspot-wrap" hidden><input type="checkbox" id="fr-blindspot-only"> 仅看 QMT 池外盲区</label>
+          </div>
+          <div class="qmt-bar-group">
+            <button type="button" class="expand-btn" id="fr-copy-r105-pool">复制 R10_5 股票池段</button>
+            <button type="button" class="expand-btn" id="fr-copy-r105-sector">复制 R10_5 板块行</button>
+            <button type="button" class="expand-btn" id="fr-copy-bare">复制纯6位代码</button>
+            <span id="fr-copy-status" class="cell-sub"></span>
+          </div>
+        </div>
+
+        <div class="watch-list" id="fr-top-industries" style="margin-bottom:10px;"></div>
+
+        <div class="controls-bar">
+          <div class="switcher" role="group" aria-label="四红首日分档筛选">
+            <button type="button" data-fr-tier="all" aria-pressed="true">全部四红首日</button>
+            <button type="button" data-fr-tier="p0" aria-pressed="false">仅日线P0通过</button>
+            <button type="button" data-fr-tier="v15" aria-pressed="false">放量达标(≥1.5x)</button>
+            <button type="button" data-fr-tier="lowvol" aria-pressed="false">量比不足观察</button>
+          </div>
+          <div class="switcher" role="group" aria-label="四红市值档位">
+            <button type="button" data-fr-mv="all" aria-pressed="true">全部市值</button>
+            <button type="button" data-fr-mv="大盘白马≥100亿" aria-pressed="false">≥100亿白马</button>
+            <button type="button" data-fr-mv="中盘20-100亿" aria-pressed="false">20~100亿中盘</button>
+            <button type="button" data-fr-mv="中小盘<20亿" aria-pressed="false">&lt;20亿</button>
+          </div>
+          <div class="switcher" role="group" aria-label="四红排序">
+            <button type="button" data-fr-sort="default" aria-pressed="true">分档与评分</button>
+            <button type="button" data-fr-sort="vr5" aria-pressed="false">5日量比</button>
+            <button type="button" data-fr-sort="brk" aria-pressed="false">破台幅度</button>
+            <button type="button" data-fr-sort="atr" aria-pressed="false">日线ATR低位</button>
+            <button type="button" data-fr-sort="mv" aria-pressed="false">流通市值</button>
+          </div>
+          <div class="filter-inline">
+            <input type="search" id="fr-search" class="search-input" placeholder="搜索代码/股票/行业/P0原因…">
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="compact-table" aria-label="四红首日扫描表">
+            <thead>
+              <tr>
+                <th scope="col">股票 / 行业 / 市值</th>
+                <th scope="col">四红状态 / 评分</th>
+                <th scope="col">统一执行动作</th>
+                <th scope="col">价格 / 当日 / 跳空</th>
+                <th scope="col">5日量比 / 成交</th>
+                <th scope="col">破台幅度 / 动量</th>
+                <th scope="col">日线ATR13 / 开盘ATR</th>
+                <th scope="col">日线P0诊断 &amp; 主力</th>
+              </tr>
+            </thead>
+            <tbody id="fr-rows"></tbody>
+          </table>
+        </div>
+        <div class="table-footer" id="fr-footer"></div>
+        <p class="method">全市场日线扫描「四红首日」（价值合金钢 + 决胜趋势王 + 投资定价线 + 企业套期保值四副图昨日非全红、今日同时翻红，日成交额 ≥ 2 亿），叠加 5 日量比 ≥ 1.5x 与日线 P0 五项防追高检查（开盘ATR&lt;2.0、日线ATR≤2.2、分板涨幅上限、分板高开上限、上影线≤35%）。注：盘后看板基于日线收盘计算，不含盘中 60m ATR/CHG60 及 QMT 自定义 106 板块盘中共振，实盘以盘中终审为准。</p>
       </section>
 
       <!-- 8. 核心 ETF 温度计与极简决策表 -->

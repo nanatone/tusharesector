@@ -115,10 +115,12 @@ def build_blindspot_report(
     qmt_sectors: dict[str, list[str]],
     *,
     include_candidates: bool = False,
+    include_four_red: bool = True,
     min_mv_yi: float = 0.0,
 ) -> dict:
-    """Compare snapshot trend_breakout (and optional A/B candidates) against local QMT pool."""
+    """Compare snapshot trend_breakout & four_red (and optional A/B candidates) against local QMT pool."""
     tb_items = (snapshot.get("trend_breakout") or {}).get("items") or []
+    fr_items = (snapshot.get("four_red") or {}).get("items") or []
     blindspots: list[dict] = []
     seen: set[str] = set()
 
@@ -144,6 +146,30 @@ def build_blindspot_report(
             "d5_inflow_yi": r.get("d5_inflow_yi"),
             "exec_action": r.get("exec_action"),
         })
+
+    if include_four_red:
+        for r in fr_items:
+            code = str(r.get("ts_code") or "").upper()
+            if not code or code in qmt_codes or code in seen:
+                continue
+            mv = r.get("circ_mv_yi")
+            if min_mv_yi > 0 and (mv is None or mv < min_mv_yi):
+                continue
+            seen.add(code)
+            blindspots.append({
+                "source": "四红首日(4RED)",
+                "signal": r.get("tier"),
+                "score": r.get("score"),
+                "ts_code": code,
+                "name": r.get("name"),
+                "industry": r.get("industry"),
+                "circ_mv_yi": mv,
+                "pct_chg": r.get("pct_chg"),
+                "ret20": None,
+                "rs60_hs300": None,
+                "d5_inflow_yi": r.get("d5_inflow_yi"),
+                "exec_action": r.get("exec_action"),
+            })
 
     if include_candidates:
         for r in (snapshot.get("candidates") or {}).get("items") or []:

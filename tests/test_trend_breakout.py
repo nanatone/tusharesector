@@ -128,6 +128,59 @@ class TrendBreakoutAndQmtSyncTests(unittest.TestCase):
         self.assertIn("乳制品|600887.SH", rep["sector_snippet"])
         self.assertIn("不足5只", rep["sector_snippet"])
 
+    def test_four_red_scanner_detects_first_day_p0_pass_and_p0_blocks(self):
+        days = _days(80)
+        ohlc: dict[str, dict[str, list[float]]] = {d: {} for d in days}
+        for i, d in enumerate(days):
+            if i < 79:
+                # 79 days tight flat consolidation at 10.00 -> establishes stable hh_plat=10.00
+                o, h, l, c, pc, pct, amt = 10.0, 10.05, 9.95, 10.0, 10.0, 0.0, 400_000.0
+            else:
+                # Day 80: clean +4.0% breakout above 10.00*1.03=10.30, vr5=2.0x, tight shadow, mainboard <=6.5%
+                o, h, l, c, pc, pct, amt = 10.10, 10.45, 10.08, 10.40, 10.0, 4.0, 800_000.0
+            ohlc[d]["600100.SH"] = [o, h, l, c, pc, pct, amt]
+
+            # 600101.SH: same breakout but surges +8.0% (> 6.5% mainboard cap) -> 放量待核 with 涨幅>6.5%
+            if i == 79:
+                ohlc[d]["600101.SH"] = [10.10, 10.85, 10.08, 10.80, 10.0, 8.0, 800_000.0]
+            else:
+                ohlc[d]["600101.SH"] = [10.0, 10.05, 9.95, 10.0, 10.0, 0.0, 400_000.0]
+
+            # 600102.SH: same +4.0% breakout but low volume (vr5=1.1x < 1.5x) -> 量比不足
+            if i == 79:
+                ohlc[d]["600102.SH"] = [10.10, 10.45, 10.08, 10.40, 10.0, 4.0, 440_000.0]
+            else:
+                ohlc[d]["600102.SH"] = [10.0, 10.05, 9.95, 10.0, 10.0, 0.0, 400_000.0]
+
+        sb = {
+            "600100.SH": {"name": "四红达标股", "industry": "乳制品"},
+            "600101.SH": {"name": "四红追高股", "industry": "乳制品"},
+            "600102.SH": {"name": "四红缩量股", "industry": "乳制品"},
+        }
+        res = analytics_extra.build_four_red_scanner(
+            all_days=days,
+            daily_ohlc_by_day=ohlc,
+            stock_basic_map=sb,
+            daily_basic_latest={"600100.SH": {"circ_mv": 1_500_000.0}},
+            moneyflow_dc_latest={"600100.SH": {"net_amount": 5000.0}},
+            moneyflow_ths_latest={"600100.SH": {"net_d5_amount": 12000.0}},
+            control={"entry_allowed": True},
+            style_gates={"非科技": {"entry_allowed": True}},
+        )
+        by_code = {r["ts_code"]: r for r in res["items"]}
+        self.assertEqual(res["summary"]["first_day_count"], 3)
+        self.assertEqual(res["summary"]["v15_count"], 2)
+        self.assertEqual(by_code["600100.SH"]["vol_ok"], True)
+        self.assertEqual(by_code["600100.SH"]["tq_cross"], True)
+        self.assertEqual(by_code["600101.SH"]["tier"], "四红首日·放量待核")
+        self.assertIn("涨幅>6.5%", by_code["600101.SH"]["p0_reasons"])
+        self.assertEqual(by_code["600102.SH"]["tier"], "四红首日·量比不足")
+
+        sheet_name, headers, rows = export_excel._four_red_sheet({"four_red": res})
+        self.assertEqual(sheet_name, "19_四红首日_4RED")
+        self.assertEqual(len(headers), 26)
+        self.assertEqual(len(rows), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

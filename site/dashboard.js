@@ -170,6 +170,12 @@ const state = {
   tbQuery: "",
   tbShowAll: false,
   tbBlindspotOnly: false,
+  frTier: "all",
+  frMv: "all",
+  frSort: "default",
+  frQuery: "",
+  frShowAll: false,
+  frBlindspotOnly: false,
 };
 
 const QMT_POOL_STORAGE_KEY = "tusharesector_local_qmt_pool_v1";
@@ -181,6 +187,7 @@ try {
   }
 } catch {}
 let lastFilteredBreakouts = [];
+let lastFilteredFourRed = [];
 
 let snapshot = null;
 
@@ -2025,8 +2032,8 @@ function formatR105SectorText(items) {
     .join("\n");
 }
 
-async function copyBreakoutText(text, label) {
-  const status = byId("tb-copy-status");
+async function copyBreakoutText(text, label, statusId = "tb-copy-status") {
+  const status = byId(statusId);
   if (!text) {
     status.textContent = "当前筛选结果为空";
     return;
@@ -2176,6 +2183,9 @@ function renderTrendBreakout() {
       " ",
       el("strong", "", `${fmt1.format(r.score || 0)}分`),
     );
+    if (r.four_red_tier) {
+      sigTd.append(" ", el("span", "badge tone-up", "四红首日"));
+    }
     if (r.nh_flags && r.nh_flags.length) {
       sigTd.append(el("span", "cell-sub", r.nh_flags.join(" · ")));
     }
@@ -2233,6 +2243,191 @@ function renderTrendBreakout() {
     return tr;
   });
   byId("tb-rows").replaceChildren(...rows);
+}
+
+// ── 13. Daily Four-Red First-Day Scanner (4RED / hc4_P1) ──────────────────────
+
+function fourRedTierTone(tier) {
+  if (tier === "四红首日·P0通过") return "tone-up";
+  if (tier === "四红首日·放量待核") return "tone-warn";
+  return "tone-info";
+}
+
+function renderFourRed() {
+  const sec = byId("sec-four-red");
+  const fr = snapshot.four_red;
+  if (!fr || !sec) {
+    if (sec) sec.hidden = true;
+    return;
+  }
+  sec.hidden = false;
+
+  const s = fr.summary || {};
+  const source = fr.items || [];
+  const hasPool = Boolean(localQmtPool && localQmtPool.codes.size > 0);
+  const blindspotTotal = hasPool ? source.filter((r) => !localQmtPool.codes.has(r.ts_code)).length : 0;
+
+  byId("fr-summary").textContent =
+    `日成交≥${s.min_amount_yi ?? 2}亿样本 ${fmtInt.format(s.scanned_liquid ?? 0)} 只 · 当日四红 ${fmtInt.format(s.all4_count ?? 0)} 只 · 四红首日 ${fmtInt.format(s.first_day_count ?? source.length)} 只` +
+    (hasPool ? ` · QMT 池外盲区 ${blindspotTotal} 只` : "");
+
+  const frQmtStatus = byId("fr-qmt-status");
+  const frBlindWrap = byId("fr-blindspot-wrap");
+  if (hasPool) {
+    frQmtStatus.textContent = `已载入本机池（${localQmtPool.codes.size} 只）· 四红首日池外盲区 ${blindspotTotal} / ${source.length} 只`;
+    frBlindWrap.hidden = false;
+  } else {
+    frQmtStatus.textContent = "未导入 QMT 池（纯本机解析，绝不上传）";
+    frBlindWrap.hidden = true;
+    state.frBlindspotOnly = false;
+    byId("fr-blindspot-only").checked = false;
+  }
+
+  const kpiDefs = [
+    ["全市场当日四红", s.all4_count ?? 0, false],
+    ["四红首日总数", s.first_day_count ?? source.length, false],
+    ["放量达标(VR5≥1.5)", s.v15_count ?? 0, true],
+    ["日线P0通过(终选)", s.p0_pass_count ?? 0, true],
+  ];
+  byId("fr-kpis").replaceChildren(...kpiDefs.map(([lbl, val, hi]) => {
+    const box = el("div", "kpi-mini");
+    box.append(el("span", "", lbl), el("strong", hi && val > 0 ? "up" : "", fmtInt.format(val)));
+    return box;
+  }));
+
+  const topInds = (s.top_industries || []).map((t) => {
+    const chip = el("span", "watch-item");
+    chip.append(el("strong", "", t.name), ` ${t.count}只`);
+    return chip;
+  });
+  const indBox = byId("fr-top-industries");
+  indBox.hidden = topInds.length === 0;
+  indBox.replaceChildren(el("span", "muted", "四红首日集中行业："), ...topInds);
+
+  const query = state.frQuery.trim().toLowerCase();
+  const filtered = source.filter((r) => {
+    if (state.frTier === "p0" && r.tier !== "四红首日·P0通过") return false;
+    if (state.frTier === "v15" && !r.vol_ok) return false;
+    if (state.frTier === "lowvol" && r.vol_ok) return false;
+    if (state.frMv !== "all" && r.mv_tier !== state.frMv) return false;
+    if (hasPool && state.frBlindspotOnly && localQmtPool.codes.has(r.ts_code)) return false;
+    if (query) {
+      const hay = `${r.name} ${r.ts_code} ${r.industry || ""} ${r.tier || ""} ${r.p0_reasons || ""} ${(r.fund_tags || []).join(" ")}`.toLowerCase();
+      if (!hay.includes(query)) return false;
+    }
+    return true;
+  });
+
+  const sorted = [...filtered].sort((a, b) => {
+    if (state.frSort === "vr5") return numOrNegInf(b.vr5) - numOrNegInf(a.vr5);
+    if (state.frSort === "brk") return numOrNegInf(b.break_pct) - numOrNegInf(a.break_pct);
+    if (state.frSort === "atr") return (a.d_atr_pos ?? 99) - (b.d_atr_pos ?? 99);
+    if (state.frSort === "mv") return numOrNegInf(b.circ_mv_yi) - numOrNegInf(a.circ_mv_yi);
+    return (a.tier_rank || 9) - (b.tier_rank || 9) || (b.score || 0) - (a.score || 0) || numOrNegInf(b.vr5) - numOrNegInf(a.vr5);
+  });
+
+  lastFilteredFourRed = sorted;
+
+  const defaultLimit = 30;
+  const visible = query || state.frShowAll ? sorted : sorted.slice(0, defaultLimit);
+  renderTableFooter(
+    "fr-footer",
+    visible.length,
+    sorted.length,
+    source.length,
+    "只四红首日股",
+    state.frShowAll,
+    Boolean(query),
+    () => {
+      state.frShowAll = !state.frShowAll;
+      renderFourRed();
+    },
+    defaultLimit,
+  );
+
+  if (!visible.length) {
+    const tr = el("tr");
+    const td = el("td", "left muted", "当前筛选条件下无符合的四红首日标的");
+    td.colSpan = 8;
+    tr.append(td);
+    byId("fr-rows").replaceChildren(tr);
+    return;
+  }
+
+  const rows = visible.map((r) => {
+    const tr = el("tr");
+
+    // 1. 股票 / 行业 / 市值 + QMT 池外盲区
+    const nameTd = tr.insertCell();
+    nameTd.append(el("strong", "", r.name));
+    if (hasPool) {
+      const inPool = localQmtPool.codes.has(r.ts_code);
+      nameTd.append(" ", el("span", `badge ${inPool ? "tone-neutral" : "tone-warn"}`, inPool ? "已在QMT" : "池外盲区"));
+    }
+    const mvTxt = r.circ_mv_yi !== null && r.circ_mv_yi !== undefined ? ` · 流值${fmtInt.format(r.circ_mv_yi)}亿` : "";
+    nameTd.append(el("span", "cell-sub", `${r.ts_code}${r.industry ? ` · ${r.industry}` : ""} (${r.style || "—"})${mvTxt}`));
+
+    // 2. 四红状态 / 评分
+    const tierTd = tr.insertCell();
+    tierTd.className = "left";
+    tierTd.append(
+      el("span", `badge ${fourRedTierTone(r.tier)}`, r.tier),
+      " ",
+      el("strong", "", `${fmt1.format(r.score || 0)}分`),
+    );
+    if (r.tq_cross) {
+      tierTd.append(el("span", "cell-sub", "★ 企业套保同日翻红"));
+    }
+
+    // 3. 统一执行动作
+    const actTd = tr.insertCell();
+    actTd.className = "left";
+    actTd.append(el("span", r.gate_override ? "badge tone-warn" : "", r.exec_action || "—"));
+    if (r.gate_override && r.native_action) {
+      actTd.append(el("span", "cell-sub", `原技术: ${r.native_action}`));
+    }
+
+    // 4. 价格 / 当日 / 跳空
+    const pxTd = tr.insertCell();
+    pxTd.append(
+      el("strong", changeClass(r.pct_chg || 0), `${fmt2.format(r.close)} (${signedPct(r.pct_chg)})`),
+      el("span", "cell-sub", `高开 ${signedPct(r.d_gap_open, 1)} · 上影 ${fmt1.format(r.upper_shadow ?? 0)}%`),
+    );
+
+    // 5. 5日量比 / 成交
+    const vrTd = tr.insertCell();
+    vrTd.append(
+      el("strong", r.vol_ok ? "up" : "", r.vr5 !== null && r.vr5 !== undefined ? `${fmt2.format(r.vr5)}x` : "—"),
+      el("span", "cell-sub", `成交 ${fmt1.format(r.amount_yi)}亿`),
+    );
+
+    // 6. 破台幅度 / 动量
+    const brkTd = tr.insertCell();
+    brkTd.append(
+      el("span", changeClass(r.break_pct || 0), signedPct(r.break_pct, 2)),
+      el("span", "cell-sub", `平台 ${r.tq_hh ?? "—"} · 动量 ${fmt1.format(r.mom ?? 0)}`),
+    );
+
+    // 7. 日线ATR13 / 开盘ATR
+    const atrTd = tr.insertCell();
+    atrTd.append(
+      el("span", (r.d_atr_pos ?? 0) > 2.2 ? "down" : "", r.d_atr_pos !== null && r.d_atr_pos !== undefined ? `${fmt2.format(r.d_atr_pos)} ATR` : "—"),
+      el("span", "cell-sub", `开盘 ${r.open_atr_pos !== null && r.open_atr_pos !== undefined ? fmt2.format(r.open_atr_pos) : "—"} ATR`),
+    );
+
+    // 8. 日线P0诊断 & 主力
+    const p0Td = tr.insertCell();
+    p0Td.className = "left";
+    p0Td.append(el("span", `badge ${r.p0_pass ? "tone-down" : "tone-warn"}`, r.p0_reasons || "—"));
+    if (r.fund_tags && r.fund_tags.length) {
+      r.fund_tags.forEach((t) => {
+        if (t !== "套保首翻红") p0Td.append(" ", el("span", "badge tone-info", t));
+      });
+    }
+    p0Td.append(el("span", "cell-sub", `当日主力 ${signedNum(r.inflow_yi, 2, "亿")} · 5日 ${signedNum(r.d5_inflow_yi, 2, "亿")}`));
+    return tr;
+  });
+  byId("fr-rows").replaceChildren(...rows);
 }
 
 // ── Master Render & Data Fetch ────────────────────────────────────────────────
@@ -2293,6 +2488,7 @@ function render() {
   renderCandidates();
   renderResilience();
   renderTrendBreakout();
+  renderFourRed();
   renderEtf();
   renderValuation();
   renderEarnings();
@@ -2553,7 +2749,10 @@ byId("qmt-pool-file").addEventListener("change", async (e) => {
     try {
       localStorage.setItem(QMT_POOL_STORAGE_KEY, JSON.stringify({ name: file.name, codes, updatedAt: localQmtPool.updatedAt }));
     } catch {}
-    if (snapshot) renderTrendBreakout();
+    if (snapshot) {
+      renderTrendBreakout();
+      renderFourRed();
+    }
   } finally {
     e.target.value = "";
   }
@@ -2568,8 +2767,12 @@ byId("qmt-blindspot-only").addEventListener("change", (e) => {
 byId("qmt-clear-btn").addEventListener("click", () => {
   localQmtPool = null;
   state.tbBlindspotOnly = false;
+  state.frBlindspotOnly = false;
   try { localStorage.removeItem(QMT_POOL_STORAGE_KEY); } catch {}
-  if (snapshot) renderTrendBreakout();
+  if (snapshot) {
+    renderTrendBreakout();
+    renderFourRed();
+  }
 });
 
 byId("tb-copy-r105-pool").addEventListener("click", () => {
@@ -2583,4 +2786,53 @@ byId("tb-copy-r105-sector").addEventListener("click", () => {
 byId("tb-copy-bare").addEventListener("click", () => {
   const codes = [...new Set(lastFilteredBreakouts.map((r) => String(r.ts_code || "").slice(0, 6)).filter((c) => /^[0-9]{6}$/.test(c)))];
   copyBreakoutText(codes.join("\n"), `纯6位代码 (${codes.length} 只)`);
+});
+
+const frTierBtns = [...document.querySelectorAll("[data-fr-tier]")];
+frTierBtns.forEach((btn) => btn.addEventListener("click", () => {
+  state.frTier = btn.dataset.frTier;
+  state.frShowAll = false;
+  setPressed(frTierBtns, btn);
+  if (snapshot) renderFourRed();
+}));
+
+const frMvBtns = [...document.querySelectorAll("[data-fr-mv]")];
+frMvBtns.forEach((btn) => btn.addEventListener("click", () => {
+  state.frMv = btn.dataset.frMv;
+  state.frShowAll = false;
+  setPressed(frMvBtns, btn);
+  if (snapshot) renderFourRed();
+}));
+
+const frSortBtns = [...document.querySelectorAll("[data-fr-sort]")];
+frSortBtns.forEach((btn) => btn.addEventListener("click", () => {
+  state.frSort = btn.dataset.frSort;
+  setPressed(frSortBtns, btn);
+  if (snapshot) renderFourRed();
+}));
+
+byId("fr-search").addEventListener("input", (e) => {
+  state.frQuery = e.target.value;
+  if (snapshot) renderFourRed();
+});
+
+byId("fr-qmt-import-btn").addEventListener("click", () => byId("qmt-pool-file").click());
+
+byId("fr-blindspot-only").addEventListener("change", (e) => {
+  state.frBlindspotOnly = e.target.checked;
+  state.frShowAll = false;
+  if (snapshot) renderFourRed();
+});
+
+byId("fr-copy-r105-pool").addEventListener("click", () => {
+  copyBreakoutText(formatR105PoolText(lastFilteredFourRed), `R10_5 股票池段 (${lastFilteredFourRed.length} 只)`, "fr-copy-status");
+});
+
+byId("fr-copy-r105-sector").addEventListener("click", () => {
+  copyBreakoutText(formatR105SectorText(lastFilteredFourRed), `R10_5 板块归属行 (${lastFilteredFourRed.length} 只)`, "fr-copy-status");
+});
+
+byId("fr-copy-bare").addEventListener("click", () => {
+  const codes = [...new Set(lastFilteredFourRed.map((r) => String(r.ts_code || "").slice(0, 6)).filter((c) => /^[0-9]{6}$/.test(c)))];
+  copyBreakoutText(codes.join("\n"), `纯6位代码 (${codes.length} 只)`, "fr-copy-status");
 });

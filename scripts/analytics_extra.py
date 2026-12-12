@@ -2577,3 +2577,512 @@ def build_trend_breakout_radar(
         },
         "items": kept,
     }
+
+
+# ── 8. Daily Four-Red First-Day Scanner (4RED / hc4_P1, Zero Extra API Calls) ─
+
+FOUR_RED_UP_BREAK_PCT = 0.03
+FOUR_RED_DOWN_BREAK_PCT = 0.003
+FOUR_RED_VOL_RATIO_MIN = 1.50
+FOUR_RED_MAX_D_OPEN_ATR = 2.00
+FOUR_RED_MAX_D_ATR_POS = 2.20
+FOUR_RED_MAX_D_RET_LIMIT_RATIO = 0.65
+FOUR_RED_MAX_D_RET_ABS_CAP = 18.0
+FOUR_RED_MAX_GAP_LIMIT_RATIO = 0.30
+FOUR_RED_MAX_UPPER_SHADOW_PCT = 35.0
+
+
+def _four_red_board_limit_pct(ts_code: str) -> float:
+    code = str(ts_code or "").upper()
+    if code.endswith(".BJ"):
+        return 30.0
+    if code.startswith(("688", "300", "301")):
+        return 20.0
+    return 10.0
+
+
+def _ema_series(values: list[float], span: int) -> list[float]:
+    if not values:
+        return []
+    alpha = 2.0 / (span + 1.0)
+    out = [float(values[0])]
+    for v in values[1:]:
+        out.append(alpha * float(v) + (1.0 - alpha) * out[-1])
+    return out
+
+
+def _atr_series(highs: list[float], lows: list[float], closes: list[float], period: int = 13) -> list[float | None]:
+    n = len(closes)
+    if n == 0:
+        return []
+    trs: list[float] = [abs(highs[0] - lows[0])]
+    for i in range(1, n):
+        pc = closes[i - 1]
+        trs.append(max(abs(highs[i] - lows[i]), abs(highs[i] - pc), abs(lows[i] - pc)))
+    out: list[float | None] = [None] * n
+    run_sum = 0.0
+    for i, tr in enumerate(trs):
+        run_sum += tr
+        if i >= period:
+            run_sum -= trs[i - period]
+        if i >= period - 1:
+            out[i] = run_sum / period
+    return out
+
+
+def evaluate_four_red_series(ohlc_series: list[list[float]]) -> dict | None:
+    """Evaluate the 4 daily sub-indicators (价值合金钢/决胜趋势王/投资定价线/企业套期保值) on OHLC series."""
+    n = len(ohlc_series)
+    if n < 65:
+        return None
+    opens = [float(r[0]) for r in ohlc_series]
+    highs = [float(r[1]) for r in ohlc_series]
+    lows = [float(r[2]) for r in ohlc_series]
+    closes = [float(r[3]) for r in ohlc_series]
+    amts = [float(r[6]) for r in ohlc_series]
+    if any(c <= 0 or h <= 0 or l <= 0 for h, l, c in zip(highs[-45:], lows[-45:], closes[-45:])):
+        return None
+
+    yys = [(h + l + c) / 3.0 for h, l, c in zip(highs, lows, closes)]
+
+    # 1) 价值合金钢 (20/40d high-low midlines)
+    aa20: list[float | None] = [None] * n
+    ay40: list[float | None] = [None] * n
+    for i in range(19, n):
+        aa20[i] = 0.5 * (max(highs[i - 19:i + 1]) + min(lows[i - 19:i + 1]))
+    for i in range(39, n):
+        ay40[i] = 0.5 * (max(highs[i - 39:i + 1]) + min(lows[i - 39:i + 1]))
+
+    # 2) 决胜趋势王 (20/32d asymmetric slow KDJ with TDX recursive SMA alpha=0.25 / alpha=1/12)
+    va4: list[float | None] = [None] * n
+    a55: list[float | None] = [None] * n
+    v_prev: float | None = None
+    a_prev: float | None = None
+    for i in range(31, n):
+        ll20 = min(lows[i - 19:i + 1])
+        hh32 = max(highs[i - 31:i + 1])
+        if hh32 > ll20:
+            zzc = ((closes[i] - ll20) / (hh32 - ll20)) * 100.0
+            v_prev = zzc if v_prev is None else (0.25 * zzc + 0.75 * v_prev)
+        va4[i] = v_prev
+        if v_prev is not None:
+            a_prev = v_prev if a_prev is None else ((1.0 / 12.0) * v_prev + (11.0 / 12.0) * a_prev)
+        a55[i] = a_prev
+
+    # 3) 投资定价线 (VA4 > A55 & 20d close high barslast < 20d close low barslast)
+    hh1_c20: list[float] = [math.inf] * n
+    ll1_c20: list[float] = [math.inf] * n
+    prev_hc: float | None = None
+    prev_lc: float | None = None
+    hc_bars = math.inf
+    lc_bars = math.inf
+    for i in range(19, n):
+        hc = max(closes[i - 19:i + 1])
+        lc = min(closes[i - 19:i + 1])
+        hc_bars = 0.0 if (prev_hc is not None and hc > prev_hc) else (hc_bars + 1.0)
+        lc_bars = 0.0 if (prev_lc is not None and lc < prev_lc) else (lc_bars + 1.0)
+        hh1_c20[i] = hc_bars
+        ll1_c20[i] = lc_bars
+        prev_hc, prev_lc = hc, lc
+
+    # 4) 企业套期保值 (34~40d confirmed platform, +3% breakout red / -0.3% breakdown green)
+    tya: list[float | None] = [None] * n
+    for i in range(2, n):
+        tya[i] = (yys[i] + yys[i - 1] + yys[i - 2]) / 3.0
+    max34: list[float | None] = [None] * n
+    min34: list[float | None] = [None] * n
+    for i in range(35, n):
+        win = tya[i - 33:i + 1]
+        max34[i] = max(win)  # type: ignore[type-var]
+        min34[i] = min(win)  # type: ignore[type-var]
+    hda: list[float | None] = [None] * n
+    lda: list[float | None] = [None] * n
+    for i in range(39, n):
+        hda[i] = sum(max34[i - 4:i + 1]) / 5.0  # type: ignore[arg-type]
+        lda[i] = sum(min34[i - 4:i + 1]) / 5.0  # type: ignore[arg-type]
+    hhv40: list[float | None] = [None] * n
+    llv40: list[float | None] = [None] * n
+    for i in range(41, n):
+        win40 = tya[i - 39:i + 1]
+        hhv40[i] = max(win40)  # type: ignore[type-var]
+        llv40[i] = min(win40)  # type: ignore[type-var]
+
+    hh_plat: list[float | None] = [None] * n
+    ll_plat: list[float | None] = [None] * n
+    hp: float | None = None
+    lp: float | None = None
+    for i in range(41, n):
+        if hda[i - 1] is not None and hhv40[i] is not None and math.isclose(hda[i - 1], hhv40[i], rel_tol=1e-9, abs_tol=1e-8):
+            hp = hda[i]
+        if lda[i - 1] is not None and llv40[i] is not None and math.isclose(lda[i - 1], llv40[i], rel_tol=1e-9, abs_tol=1e-8):
+            lp = lda[i]
+        hh_plat[i] = hp
+        ll_plat[i] = lp
+
+    ub = math.inf
+    db = math.inf
+    prev_tq_red = False
+    prev_all4 = False
+    last_state: dict | None = None
+    for i in range(42, n):
+        up_brk = hh_plat[i - 1] is not None and closes[i] > hh_plat[i - 1] * (1.0 + FOUR_RED_UP_BREAK_PCT)
+        dn_brk = ll_plat[i - 1] is not None and closes[i] < ll_plat[i - 1] * (1.0 - FOUR_RED_DOWN_BREAK_PCT)
+        ub = 0.0 if up_brk else (ub + 1.0)
+        db = 0.0 if dn_brk else (db + 1.0)
+        tq_red = ub < db
+        tq_cross = tq_red and (not prev_tq_red)
+
+        aa_cur = aa20[i]
+        ay_cur = ay40[i]
+        aa_prev = aa20[i - 1]
+        if aa_cur is None or ay_cur is None or aa_prev is None or va4[i] is None or a55[i] is None:
+            prev_tq_red = tq_red
+            prev_all4 = False
+            continue
+        yy_cur = yys[i]
+        hjg_yel = ((yy_cur > aa_cur) and (yy_cur < ay_cur)) or ((yy_cur < aa_cur) and (yy_cur > ay_cur))
+        hjg_red = bool((yy_cur > aa_prev) and (not hjg_yel))
+        qsw_red = bool(va4[i] > a55[i])
+        djx_red = bool(qsw_red and (hh1_c20[i] < ll1_c20[i]))
+        all4 = bool(hjg_red and qsw_red and djx_red and tq_red)
+        all4_first = bool(all4 and (not prev_all4))
+
+        if i == n - 1:
+            tq_hh = hh_plat[i - 1]
+            break_pct = ((closes[i] / tq_hh - 1.0) * 100.0) if (tq_hh is not None and tq_hh > 0) else None
+            mom = float(va4[i] - a55[i])
+            avg_amt5 = sum(amts[i - 5:i]) / 5.0 if i >= 5 else 0.0
+            vr5 = (amts[i] / avg_amt5) if avg_amt5 > 0 else None
+
+            mid_series = _ema_series(closes, 26)
+            atr_series = _atr_series(highs, lows, closes, 13)
+            prev_close = closes[i - 1]
+            prev_mid = mid_series[i - 1]
+            rt_mid = mid_series[i]
+            prev_atr = atr_series[i - 1]
+            rt_atr = atr_series[i]
+            day_open = opens[i] if opens[i] > 0 else closes[i]
+            day_high = highs[i]
+            day_low = lows[i]
+            day_close = closes[i]
+
+            open_atr_pos = ((day_open - prev_mid) / prev_atr) if (prev_atr and prev_atr > 0) else None
+            d_atr_pos = ((day_close - rt_mid) / rt_atr) if (rt_atr and rt_atr > 0) else None
+            d_ret_today = ((day_close / prev_close - 1.0) * 100.0) if prev_close > 0 else None
+            d_gap_open = ((day_open / prev_close - 1.0) * 100.0) if prev_close > 0 else None
+            upper_shadow = (
+                ((day_high - max(day_close, day_open)) / (day_high - day_low)) * 100.0
+                if day_high > day_low
+                else 0.0
+            )
+            last_state = {
+                "hjg_red": hjg_red,
+                "qsw_red": qsw_red,
+                "djx_red": djx_red,
+                "tq_red": tq_red,
+                "tq_cross": tq_cross,
+                "all4_now": all4,
+                "all4_first": all4_first,
+                "tq_hh": round(tq_hh, 2) if tq_hh is not None else None,
+                "break_pct": round(break_pct, 2) if break_pct is not None else None,
+                "mom": round(mom, 2),
+                "vr5": round(vr5, 2) if vr5 is not None else None,
+                "open_atr_pos": round(open_atr_pos, 2) if open_atr_pos is not None else None,
+                "d_atr_pos": round(d_atr_pos, 2) if d_atr_pos is not None else None,
+                "d_ret_today": round(d_ret_today, 2) if d_ret_today is not None else None,
+                "d_gap_open": round(d_gap_open, 2) if d_gap_open is not None else None,
+                "upper_shadow": round(upper_shadow, 1),
+            }
+        prev_tq_red = tq_red
+        prev_all4 = all4
+    return last_state
+
+
+def build_four_red_scanner(
+    all_days: list[str],
+    daily_ohlc_by_day: dict[str, dict[str, list[float]]],
+    stock_basic_map: dict[str, dict],
+    daily_basic_latest: dict[str, dict],
+    moneyflow_dc_latest: dict[str, dict],
+    moneyflow_ths_latest: dict[str, dict],
+    *,
+    control: dict | None = None,
+    style_gates: dict | None = None,
+    valuation_data: dict | None = None,
+    earnings_data: dict | None = None,
+    margin_data: dict | None = None,
+    theme_cons_map: dict[str, list[dict]] | None = None,
+    top_themes_meta: dict[str, dict] | None = None,
+    min_amount_yi: float = 2.0,
+    max_items: int = 200,
+) -> dict:
+    """Scan all 5,500+ A-shares for daily Four-Red First-Day (4RED / hc4_P1) + daily P0 checks."""
+    valid_days = [d for d in all_days if d in daily_ohlc_by_day]
+    if not valid_days:
+        return {
+            "summary": {
+                "trade_date": "",
+                "min_amount_yi": min_amount_yi,
+                "scanned_liquid": 0,
+                "all4_count": 0,
+                "first_day_count": 0,
+                "v15_count": 0,
+                "p0_pass_count": 0,
+                "top_industries": [],
+            },
+            "items": [],
+        }
+
+    latest_day = valid_days[-1]
+    window_days = valid_days[-130:]
+    min_amt_qian = min_amount_yi * 100_000.0
+
+    low_val_names: dict[str, str] = {}
+    for lv_rows in ((valuation_data or {}).get("levels") or {}).values():
+        for row in lv_rows or []:
+            nm = str(row.get("name") or "").strip()
+            if not nm:
+                continue
+            if row.get("double_low"):
+                low_val_names[nm] = "行业双低"
+            elif row.get("zone") in {"极低估", "低估"} and nm not in low_val_names:
+                low_val_names[nm] = f"行业{row['zone']}"
+
+    cash_rich_codes = {str(r.get("ts_code") or "") for r in ((earnings_data or {}).get("cash_rich") or [])}
+    gap_focus_codes = {
+        str(r.get("ts_code") or "")
+        for r in ((earnings_data or {}).get("strategy") or [])
+        if any(k in str(r.get("signal") or "") for k in ("重点", "关注"))
+    }
+    margin_risk_map = {
+        str(r.get("ts_code") or ""): str(r.get("risk_level") or "")
+        for r in ((margin_data or {}).get("high_risk_stocks") or [])
+        if r.get("risk_level") in {"高风险", "中高风险"}
+    }
+    stock_themes: dict[str, list[str]] = defaultdict(list)
+    for tcode, cons_rows in (theme_cons_map or {}).items():
+        tname = str(((top_themes_meta or {}).get(tcode) or {}).get("name") or "").strip()
+        if not tname:
+            continue
+        for crow in cons_rows:
+            sc = str(crow.get("ts_code") or "").strip()
+            if sc and tname not in stock_themes[sc]:
+                stock_themes[sc].append(tname)
+
+    def _match_val_tag(industry: str) -> str:
+        if not industry:
+            return ""
+        if industry in low_val_names:
+            return low_val_names[industry]
+        for nm, tag in low_val_names.items():
+            if len(nm) >= 2 and (nm in industry or industry in nm):
+                return tag
+        return ""
+
+    latest_map = daily_ohlc_by_day.get(latest_day, {})
+    liquid_codes = [
+        code for code, rec in latest_map.items()
+        if rec and float(rec[6]) >= min_amt_qian and float(rec[3]) > 0
+    ]
+    liquid_set = set(liquid_codes)
+    per_code: dict[str, list[list[float]]] = {c: [] for c in liquid_codes}
+    for d in window_days:
+        day_map = daily_ohlc_by_day.get(d)
+        if not day_map:
+            continue
+        for c in liquid_set:
+            rec = day_map.get(c)
+            if rec is not None and rec[3] > 0:
+                per_code[c].append(rec)
+
+    global_entry_allowed = True if control is None else bool(control.get("entry_allowed", True))
+    gates_map = style_gates or {}
+
+    all4_count = 0
+    v15_count = 0
+    p0_pass_count = 0
+    ind_counts: Counter = Counter()
+    rows: list[dict] = []
+
+    for code, series in per_code.items():
+        if len(series) < 65:
+            continue
+        sb = stock_basic_map.get(code) or {}
+        name = str(sb.get("name") or code)
+        if analytics.is_st_name(name):
+            continue
+        st = evaluate_four_red_series(series)
+        if not st:
+            continue
+        if st["all4_now"]:
+            all4_count += 1
+        if not st["all4_first"]:
+            continue
+
+        vr5 = st["vr5"]
+        vol_ok = bool(vr5 is not None and vr5 >= FOUR_RED_VOL_RATIO_MIN)
+        if vol_ok:
+            v15_count += 1
+
+        # Exact hc63 daily P0 5-rule guard (board-limit aware)
+        limit_pct = _four_red_board_limit_pct(code)
+        dret_cap = min(limit_pct * FOUR_RED_MAX_D_RET_LIMIT_RATIO, FOUR_RED_MAX_D_RET_ABS_CAP)
+        gap_cap = limit_pct * FOUR_RED_MAX_GAP_LIMIT_RATIO
+
+        p0_reasons: list[str] = []
+        if st["open_atr_pos"] is None or st["open_atr_pos"] >= FOUR_RED_MAX_D_OPEN_ATR:
+            p0_reasons.append(f"开盘ATR≥{FOUR_RED_MAX_D_OPEN_ATR:.1f}")
+        if st["d_atr_pos"] is None or st["d_atr_pos"] > FOUR_RED_MAX_D_ATR_POS:
+            p0_reasons.append(f"日线ATR>{FOUR_RED_MAX_D_ATR_POS:.1f}")
+        if st["d_ret_today"] is None or st["d_ret_today"] > dret_cap:
+            p0_reasons.append(f"涨幅>{dret_cap:.1f}%")
+        if st["d_gap_open"] is None or st["d_gap_open"] > gap_cap:
+            p0_reasons.append(f"高开>{gap_cap:.1f}%")
+        if st["upper_shadow"] > FOUR_RED_MAX_UPPER_SHADOW_PCT:
+            p0_reasons.append(f"上影>{FOUR_RED_MAX_UPPER_SHADOW_PCT:.0f}%")
+        p0_pass = len(p0_reasons) == 0
+
+        if vol_ok and p0_pass:
+            tier = "四红首日·P0通过"
+            tier_rank = 1
+            p0_pass_count += 1
+        elif vol_ok:
+            tier = "四红首日·放量待核"
+            tier_rank = 2
+        else:
+            tier = "四红首日·量比不足"
+            tier_rank = 3
+
+        # Score aligned with hc63's healthy-breakout preference (no chasing penalty!)
+        brk = st["break_pct"]
+        if brk is None:
+            brk_term = 0.0
+        elif brk < 0.0:
+            brk_term = -10.0
+        elif brk <= 5.0:
+            brk_term = 5.0 + brk
+        else:
+            brk_term = max(-10.0, 10.0 - (brk - 5.0) * 3.0)
+
+        d_atr = st["d_atr_pos"]
+        atr_term = _clip(15.0 - max(0.0, (d_atr or 0.0) - 1.5) * 15.0, -15.0, 15.0) if d_atr is not None else 0.0
+        cross_term = 5.0 if st["tq_cross"] else 0.0
+        mom_term = _clip(st["mom"], 0.0, 40.0) * 0.25
+        vr_term = _clip((vr5 or 0.0) - FOUR_RED_VOL_RATIO_MIN, 0.0, 2.5) * 4.0 if vol_ok else -6.0
+
+        industry = str(sb.get("industry") or "")
+        themes = stock_themes.get(code, [])[:3]
+        style = "科技" if _contains_tech_keyword(" ".join([name, industry, *themes])) else "非科技"
+
+        dc_mf = moneyflow_dc_latest.get(code, {})
+        ths_mf = moneyflow_ths_latest.get(code, {})
+        db = daily_basic_latest.get(code, {})
+        day_flow_wan = dc_mf.get("net_amount") if dc_mf.get("net_amount") is not None else ths_mf.get("net_amount")
+        d5_wan = ths_mf.get("net_d5_amount")
+        inflow_yi = round(day_flow_wan / 10000.0, 2) if day_flow_wan is not None else None
+        d5_inflow_yi = round(d5_wan / 10000.0, 2) if d5_wan is not None else None
+        circ_mv_wan = db.get("circ_mv")
+        circ_mv_yi = round(circ_mv_wan / 10000.0, 1) if circ_mv_wan else None
+        if circ_mv_yi is None:
+            mv_tier = "未分类"
+        elif circ_mv_yi >= 100.0:
+            mv_tier = "大盘白马≥100亿"
+        elif circ_mv_yi >= 20.0:
+            mv_tier = "中盘20-100亿"
+        else:
+            mv_tier = "中小盘<20亿"
+
+        val_tag = _match_val_tag(industry)
+        fund_tags: list[str] = []
+        if st["tq_cross"]:
+            fund_tags.append("套保首翻红")
+        if val_tag:
+            fund_tags.append(val_tag)
+        if code in cash_rich_codes:
+            fund_tags.append("现金流富裕")
+        if code in gap_focus_codes:
+            fund_tags.append("业绩断层")
+
+        risk_flags: list[str] = list(p0_reasons)
+        if code in margin_risk_map:
+            risk_flags.append(f"两融{margin_risk_map[code]}")
+
+        base_tier_score = 55.0 if tier_rank == 1 else (42.0 if tier_rank == 2 else 36.0)
+        flow_term = (4.0 if (d5_inflow_yi or 0) > 0 else 0.0) + (3.0 if (inflow_yi or 0) > 0 else 0.0)
+        bonus_term = (3.0 if val_tag else 0.0) + (3.0 if code in cash_rich_codes else 0.0) + (3.0 if code in gap_focus_codes else 0.0)
+        risk_pen = 8.0 if code in margin_risk_map else 0.0
+        score = round(_clip(base_tier_score + brk_term + atr_term + cross_term + mom_term + vr_term + flow_term + bonus_term - risk_pen, 0.0, 100.0), 1)
+
+        if tier_rank == 1:
+            native_action = "四红首日达标·待盘中60m/板块终审"
+        elif tier_rank == 2:
+            native_action = "放量四红·命中P0仅观察"
+        else:
+            native_action = "四红首日·待量比补足(≥1.5x)"
+
+        exec_action = native_action
+        gate_override = False
+        if not global_entry_allowed:
+            exec_action = "仅入观察池·总控禁开新仓"
+            gate_override = True
+        else:
+            sg = gates_map.get(style)
+            if sg is not None and not sg.get("entry_allowed", True):
+                exec_action = f"仅入观察池·{style}风格禁开"
+                gate_override = True
+
+        if industry:
+            ind_counts[industry] += 1
+
+        last_rec = series[-1]
+        rows.append({
+            "ts_code": code,
+            "name": name,
+            "industry": industry,
+            "style": style,
+            "themes": themes,
+            "tier": tier,
+            "tier_rank": tier_rank,
+            "score": score,
+            "vol_ok": vol_ok,
+            "p0_pass": p0_pass,
+            "p0_reasons": "、".join(p0_reasons) if p0_reasons else "P0全通过",
+            "close": round(float(last_rec[3]), 2),
+            "pct_chg": round(float(last_rec[5]), 2),
+            "amount_yi": round(float(last_rec[6]) / 100_000.0, 2),
+            "vr5": vr5,
+            "circ_mv_yi": circ_mv_yi,
+            "mv_tier": mv_tier,
+            "tq_hh": st["tq_hh"],
+            "break_pct": st["break_pct"],
+            "tq_cross": st["tq_cross"],
+            "mom": st["mom"],
+            "d_atr_pos": st["d_atr_pos"],
+            "open_atr_pos": st["open_atr_pos"],
+            "d_gap_open": st["d_gap_open"],
+            "upper_shadow": st["upper_shadow"],
+            "inflow_yi": inflow_yi,
+            "d5_inflow_yi": d5_inflow_yi,
+            "fund_tags": fund_tags,
+            "risk_flags": "、".join(risk_flags) if risk_flags else "—",
+            "native_action": native_action,
+            "exec_action": exec_action,
+            "gate_override": gate_override,
+        })
+
+    rows.sort(key=lambda r: (r["tier_rank"], -r["score"], -(r["vr5"] or 0.0), -r["amount_yi"], r["ts_code"]))
+    kept = rows[:max_items] if max_items and max_items > 0 else rows
+    return {
+        "summary": {
+            "trade_date": analytics.iso_date(latest_day),
+            "min_amount_yi": min_amount_yi,
+            "scanned_liquid": len(liquid_codes),
+            "all4_count": all4_count,
+            "first_day_count": len(rows),
+            "v15_count": v15_count,
+            "p0_pass_count": p0_pass_count,
+            "shown": len(kept),
+            "top_industries": [{"name": k, "count": v} for k, v in ind_counts.most_common(8)],
+        },
+        "items": kept,
+    }
