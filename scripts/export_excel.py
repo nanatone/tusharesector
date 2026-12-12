@@ -303,9 +303,10 @@ def _candidates_sheet(snapshot: dict) -> tuple[str, list[str], list[list]]:
         "候选档位", "隔日候选分", "统一执行动作", "股票代码", "股票名称", "行业", "来源池子", "所属题材",
         "当日%", "5日%", "成交额(亿)", "5日量比", "自由换手%", "流通市值(亿)", "跑赢科创50",
         "当日净流(亿)", "净流占成交%", "5日净流(亿)", "5日净流占流值%", "当日龙虎净买(亿)",
-        "席位结构", "命中游资", "高盛命中", "风险标签", "评分摘要",
+        "席位结构", "命中游资", "高盛命中", "风险标签", "评分摘要", "行业同行数(剔除本股)", "同行上涨数",
     ]
     items = (snapshot.get("candidates") or {}).get("items") or []
+    peers = snapshot.get("peer_review") or {}
     rows = [
         [
             r["tier"], r["score"], r["exec_action"], r["ts_code"], r["name"], r["industry"], r["sources"],
@@ -313,6 +314,7 @@ def _candidates_sheet(snapshot: dict) -> tuple[str, list[str], list[list]]:
             r["turnover_f"], r["circ_mv_yi"], r["outperform_kcb"], r["inflow_yi"], r["inflow_turn_pct"],
             r["d5_inflow_yi"], r["d5_mv_pct"], r["lhb_net_yi"], r["seat_structure"],
             "、".join(r.get("hm_names") or []), r["goldman_hit"], r["risk_flags"], r["reason"],
+            peers.get(r["ts_code"], {}).get("peers"), peers.get(r["ts_code"], {}).get("peer_up"),
         ]
         for r in items
     ]

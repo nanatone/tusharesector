@@ -1752,6 +1752,35 @@ def _aggregate_top_inst(rows: list[dict], org_to_names: dict[str, list[str]]) ->
     return result
 
 
+def peer_review(basic: dict, latest: dict) -> dict:
+    """Current active non-ST sample. Subtract the stock itself from its industry."""
+    result = {}
+    sizes, rising = Counter(), Counter()
+    for code, row in latest.items():
+        name = (basic.get(code) or {}).get("name")
+        if not name or is_st_name(name) or not (row.get("amount") or 0) > 0 or row.get("pct_chg") is None:
+            continue
+        industry = (basic[code].get("industry") or "").strip()
+        up = row["pct_chg"] > 0
+        result[code] = dict(name=name, industry=industry, up=up)
+        sizes[industry] += 1
+        rising[industry] += up
+    for row in result.values():
+        industry = row["industry"]
+        row["peers"] = sizes[industry]-1 if industry else 0
+        row["peer_up"] = rising[industry]-row["up"] if industry else 0
+    return result
+
+
+def rally_flags(pct: float, limit_up: bool) -> list[str]:
+    flags = ["涨停后接力"] if limit_up else []
+    if pct >= 19.5:
+        flags.append("高波动")
+    elif pct >= 9.8 and not limit_up:
+        flags.append("大幅上涨")
+    return flags
+
+
 def build_next_day_candidates(
     days: list[str],
     stock_basic_map: dict[str, dict],
@@ -1981,10 +2010,7 @@ def build_next_day_candidates(
         flags: list[str] = []
         if r["ts_code"].endswith(".BJ"):
             flags.append("北交所")
-        if r["pct_today"] >= 19.5:
-            flags.append("20cm/高波动")
-        elif r["pct_today"] >= 9.8:
-            flags.append("涨停后接力")
+        flags.extend(rally_flags(r["pct_today"], r["ts_code"] in zt_codes_latest))
         if r["inflow_yi"] is not None and r["inflow_yi"] < 0:
             flags.append("当日净流出")
         if r["d5_mv_pct"] is not None and r["d5_mv_pct"] < 0:
@@ -2061,7 +2087,7 @@ def build_next_day_candidates(
             "goldman_hit": r["goldman_hit"],
             "risk_flags": "；".join(flags) if flags else "—",
             "reason": " / ".join(reasons[:5]) or "综合跟踪",
-            "native_action": "重点跟踪买点" if tier == "A-重点观察" else ("纳入次日候选" if tier == "B-候选" else ("继续观察" if tier == "C-跟踪" else "回避")),
+            "native_action": "重点观察，等待验证" if tier == "A-重点观察" else ("纳入次日候选" if tier == "B-候选" else ("继续观察" if tier == "C-跟踪" else "回避")),
             "exec_action": "",
             "gate_override": False,
         })

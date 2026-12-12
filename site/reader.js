@@ -3,7 +3,8 @@
   const fileMode = location.protocol === "file:";
   const pages = "https://nanatone.github.io/tusharesector/data/";
   const raw = "https://raw.githubusercontent.com/nanatone/tusharesector/main/site/data/";
-  const primary = fileMode ? pages : new URL("data/", location.href).href;
+  const dataBase = new URL("data/", document.currentScript.src).href;
+  const primary = fileMode ? pages : dataBase;
   const id = name => document.getElementById(name);
   let selected = null, historyOpen = false, busy = false, lastCheck = 0, onlineOK = false;
   let statusMessage = "";
@@ -63,7 +64,7 @@
   async function offline() {
     const bundle = await new Promise((resolve,reject)=>{
       const script = document.createElement("script");
-      script.src = new URL("data/offline.js?v=" + Date.now(), location.href);
+      script.src = new URL("offline.js?v=" + Date.now(), dataBase);
       script.onload = () => {const b=window.sectorOffline;delete window.sectorOffline;script.remove(); resolve(b);};
       script.onerror = () => {script.remove(); reject(Error("随附快照不可读"));};
       document.head.append(script);
@@ -74,7 +75,7 @@
     const stream = new Blob([zipped]).stream().pipeThrough(new DecompressionStream("gzip"));
     const bytes = await new Response(stream).arrayBuffer();
     await verify(bytes,bundle.manifest.snapshot_sha256);
-    use(bytes,bundle.manifest,new URL("data/",location.href).href,"本机随附快照");
+    use(bytes,bundle.manifest,dataBase,"本机随附快照");
   }
   async function refresh() {
     if (busy) return;

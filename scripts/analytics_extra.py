@@ -184,6 +184,65 @@ def build_nhnl_analysis(
 
 # ── 2. Margin Balance & Net-Outflow Risk Analysis (analyze_margin_trends.py) ─
 
+MARGIN_REQUIRED_EXCHANGES = frozenset({"SSE", "SZSE", "BSE"})
+
+
+def assess_margin_coverage(margin_rows: list[dict]) -> dict:
+    """Identify dates with a comparable full-market exchange set."""
+    exchanges_by_day: dict[str, set[str]] = defaultdict(set)
+    for row in margin_rows:
+        day = str(row.get("trade_date") or "").strip()
+        exchange = str(row.get("exchange_id") or "").strip()
+        if day and exchange:
+            exchanges_by_day[day].add(exchange)
+
+    source_dates = sorted(exchanges_by_day)
+    if any(MARGIN_REQUIRED_EXCHANGES.issubset(exchanges_by_day[day]) for day in source_dates):
+        expected_exchanges = MARGIN_REQUIRED_EXCHANGES
+    else:
+        recent_sets = [frozenset(exchanges_by_day[day]) for day in source_dates[-20:]]
+        expected_exchanges = (
+            max(Counter(recent_sets), key=lambda item: (Counter(recent_sets)[item], len(item)))
+            if recent_sets else frozenset()
+        )
+    complete_dates = [
+        day for day in source_dates
+        if expected_exchanges.issubset(exchanges_by_day[day])
+    ]
+    latest_source_day = source_dates[-1] if source_dates else ""
+    latest_complete_day = complete_dates[-1] if complete_dates else ""
+    latest_exchanges = exchanges_by_day.get(latest_source_day, set())
+    missing = sorted(expected_exchanges - latest_exchanges)
+    degraded = bool(latest_source_day and latest_source_day != latest_complete_day)
+
+    if degraded and latest_complete_day:
+        note = (
+            f"两融总量最新源数据 {analytics.iso_date(latest_source_day)} "
+            f"仅覆盖 {'、'.join(sorted(latest_exchanges)) or '无'}，"
+            f"缺少 {'、'.join(missing)}，"
+            f"回退至最后完整日 {analytics.iso_date(latest_complete_day)}"
+            f"（{'/'.join(sorted(expected_exchanges))}）。"
+        )
+    elif latest_complete_day:
+        note = (
+            f"两融总量已覆盖 {'/'.join(sorted(expected_exchanges))}，"
+            f"完整日 {analytics.iso_date(latest_complete_day)}。"
+        )
+    else:
+        note = "两融总量没有可比交易日。"
+
+    return {
+        "complete_dates": complete_dates,
+        "latest_source_day": latest_source_day,
+        "latest_complete_day": latest_complete_day,
+        "latest_exchanges": sorted(latest_exchanges),
+        "expected_exchanges": sorted(expected_exchanges),
+        "missing_exchanges": missing,
+        "coverage_status": "degraded" if degraded else ("complete" if latest_complete_day else "unavailable"),
+        "coverage_note": note,
+    }
+
+
 def build_margin_analysis(
     margin_rows: list[dict],
     margin_detail_by_day: dict[str, dict[str, list[float | None]]],
@@ -195,12 +254,14 @@ def build_margin_analysis(
 ) -> dict:
     """Compute market margin balance trend, 250d percentile, 0-100 risk score & stock risk table."""
     # 1. Aggregate market margin by trade_date across exchanges (SSE + SZSE + BSE)
+    coverage = assess_margin_coverage(margin_rows)
+    complete_dates = set(coverage["complete_dates"])
     agg: dict[str, list[float]] = {}
     seen_ex: set[tuple[str, str]] = set()
     for r in margin_rows:
         td = str(r.get("trade_date") or "").strip()
         ex = str(r.get("exchange_id") or "").strip()
-        if not td or (td, ex) in seen_ex:
+        if td not in complete_dates or ex not in coverage["expected_exchanges"] or (td, ex) in seen_ex:
             continue
         seen_ex.add((td, ex))
         bucket = agg.setdefault(td, [0.0, 0.0, 0.0, 0.0, 0.0])  # rzye, rzmre, rzche, rqye, rzrqye
@@ -270,7 +331,10 @@ def build_margin_analysis(
     latest_margin_day = latest_mkt["trade_date"]
 
     # 2. Stock-level margin outflow risk over latest 20 margin_detail days
-    valid_md_days = [d for d in sorted(margin_days_20) if d in margin_detail_by_day]
+    valid_md_days = [
+        d for d in sorted(margin_days_20)
+        if d in margin_detail_by_day and d in complete_dates and d <= latest_margin_day
+    ]
     days5_md = valid_md_days[-5:]
     days20_md = valid_md_days[-20:]
     latest_md_day = valid_md_days[-1] if valid_md_days else ""
@@ -617,6 +681,14 @@ def build_margin_analysis(
     return {
         "summary": {
             "margin_date": latest_mkt["date"],
+            "latest_source_date": analytics.iso_date(coverage["latest_source_day"]) if coverage["latest_source_day"] else None,
+            "latest_source_exchanges": coverage["latest_exchanges"],
+            "expected_exchanges": coverage["expected_exchanges"],
+            "missing_exchanges": coverage["missing_exchanges"],
+            "coverage_status": coverage["coverage_status"],
+            "coverage_note": coverage["coverage_note"],
+            "margin_detail_date": analytics.iso_date(latest_md_day) if latest_md_day else None,
+            "same_day_comparable": latest_md_day == latest_margin_day,
             "rzye_yi": latest_mkt["rzye_yi"],
             "rqye_yi": latest_mkt["rqye_yi"],
             "rzrqye_yi": latest_mkt["rzrqye_yi"],

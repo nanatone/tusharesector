@@ -204,7 +204,7 @@ function renderControl() {
   byId("l1-score").textContent = `分 ${signedNum(l1.score, 1)}`;
   byId("l1-trend").textContent = l1.trend;
   byId("l1-combo").textContent = l1.combo === "-" ? "常规切换" : `${l1.combo}类组合`;
-  byId("l1-outlook").textContent = `隔日预期：${l1.outlook_mark}（${l1.outlook_pred} · ${l1.outlook_conf}%）${l1.outlook_notes ? ` · ${l1.outlook_notes}` : ""}`;
+  byId("l1-outlook").textContent = `隔日观察：${l1.outlook_mark}（${l1.outlook_pred} · 规则信心分 ${l1.outlook_conf}/100）${l1.outlook_notes ? ` · ${l1.outlook_notes}` : ""}`;
 
   const l2 = ctrl.layer2;
   byId("l2-label").textContent = l2.label;
@@ -215,7 +215,7 @@ function renderControl() {
   const fbNode = byId("l2-feedback");
   fbNode.textContent = fbText;
   fbNode.className = `badge ${feedbackTone(fbText)}`;
-  byId("l2-outlook").textContent = `隔日预期：${l2.outlook_mark}（${l2.outlook_pred} · ${l2.outlook_conf}%）${l2.outlook_notes ? ` · ${l2.outlook_notes}` : ""}`;
+  byId("l2-outlook").textContent = `隔日观察：${l2.outlook_mark}（${l2.outlook_pred} · 规则信心分 ${l2.outlook_conf}/100）${l2.outlook_notes ? ` · ${l2.outlook_notes}` : ""}`;
 
   // Dual-track leader inline pills
   const leaderNodes = [];
@@ -257,7 +257,7 @@ function renderControl() {
     );
     mainBox.replaceChildren(head, meta);
   } else {
-    mainBox.replaceChildren(el("span", "muted", "暂无明确主王者题材"));
+    mainBox.replaceChildren(el("span", "muted", "暂无明确重点题材"));
   }
 
   const watches = (ctrl.watch_themes || []).map((w) => {
@@ -801,13 +801,15 @@ function renderCandidates() {
   if (ctrl && !ctrl.entry_allowed) {
     gateBox.hidden = false;
     gateBox.className = "gate-notice";
-    gateBox.textContent = `总控闸门生效：当前为「${ctrl.regime_label} · 禁止开新仓」，以下保留个股客观评分与档位，执行动作已统一覆写为仅观察/禁开新仓。`;
+    gateBox.textContent = `总控闸门生效：当前为「${ctrl.regime_label} · 禁止开新仓」，以下保留个股客观评分与档位，执行动作已统一覆写为仅观察/禁开新仓。A/B 仍只是观察优先级。`;
   } else if (ctrl && ctrl.regime === "NEUTRAL") {
     gateBox.hidden = false;
     gateBox.className = "gate-notice soft";
-    gateBox.textContent = `总控控仓提示：当前为「${ctrl.regime_label}」，A 档降级为小仓试错，B 档建议等待次日确认。`;
+    gateBox.textContent = `总控控仓提示：当前为「${ctrl.regime_label}」，A 档降级为小仓试错，B 档建议等待次日确认。带“涨停后接力”的标的还要核对可成交性。`;
   } else {
-    gateBox.hidden = true;
+    gateBox.hidden = false;
+    gateBox.className = "gate-notice soft";
+    gateBox.textContent = "A/B 档只表示观察优先级。带“涨停后接力”的标的还需等次日可成交、板块承接与资金持续性确认。";
   }
 
   const kpis = [
@@ -973,13 +975,15 @@ function renderEtf() {
   if (ctrl && !ctrl.entry_allowed) {
     gateBox.hidden = false;
     gateBox.className = "gate-notice";
-    gateBox.textContent = `总控闸门生效：当前为「${ctrl.regime_label} · 禁止开新仓」，ETF 保留独立技术状态，但“今日动作”已统一服从总控要求（不提示低吸/加仓）。`;
+    gateBox.textContent = `总控闸门生效：当前为「${ctrl.regime_label} · 禁止开新仓」，ETF 保留独立技术状态，但“今日动作”已统一服从总控要求。缩量回踩仍只是观察线索。`;
   } else if (ctrl && ctrl.regime === "NEUTRAL") {
     gateBox.hidden = false;
     gateBox.className = "gate-notice soft";
-    gateBox.textContent = `总控控仓提示：当前为「${ctrl.regime_label}」，强趋势回踩类 ETF 已降级为控仓轻试。`;
+    gateBox.textContent = `总控控仓提示：当前为「${ctrl.regime_label}」，强趋势回踩类 ETF 已降级为控仓轻试。缩量回踩本身不保证反弹。`;
   } else {
-    gateBox.hidden = true;
+    gateBox.hidden = false;
+    gateBox.className = "gate-notice soft";
+    gateBox.textContent = "ETF 趋势和缩量回踩属于观察线索，仍需份额、重仓股与风格闸门确认，不代表必然反弹。";
   }
 
   // Style comparison cards
@@ -1374,9 +1378,15 @@ function renderBreadthMargin() {
     byId("margin-trend").textContent = ms.risk_trend;
 
     const concBox = byId("margin-conclusion");
+    const coverageText = ms.coverage_note || "";
+    const detailText = ms.same_day_comparable === false
+      ? `个股明细日 ${ms.margin_detail_date || "缺失"} 与总量日不同，个股风险表仅供降级参考。`
+      : "";
     concBox.replaceChildren(
       el("div", "", ms.market_conclusion),
       el("div", "muted", `提示：${ms.market_action}`),
+      ...(coverageText ? [el("div", ms.coverage_status === "degraded" ? "gate-notice soft" : "muted", coverageText)] : []),
+      ...(detailText ? [el("div", "gate-notice", detailText)] : []),
     );
 
     const mgKpis = [
@@ -1772,7 +1782,7 @@ function renderStyleRadar() {
   const jNode = byId("sr-judgement");
   jNode.textContent = j;
   jNode.className = `badge ${j.includes("科技相对占优") ? "tone-up" : (j.includes("非科技") ? "tone-info" : "tone-warn")}`;
-  byId("sr-universe").textContent = `活跃个股样本 ${sr.stock_universe_count ?? 0} 只 + 核心 ETF 32 只`;
+  byId("sr-universe").textContent = `活跃样本 ${sr.stock_universe_count ?? 0} 只 + 核心 ETF 32 只 · 非全市场风格胜率`;
   byId("sr-conclusion").textContent = sr.conclusion || "";
 
   const stockByStyle = Object.fromEntries((sr.stock_rows || []).map((r) => [r.style, r]));
@@ -1946,6 +1956,41 @@ function renderResilience() {
 
 // ── Master Render & Data Fetch ────────────────────────────────────────────────
 
+function renderPeerLookup() {
+  if (!snapshot) return;
+  const rows = snapshot.peer_review;
+  const target = byId("peer-answer");
+  const query = byId("peer-query").value.trim().toUpperCase();
+  target.replaceChildren();
+  if (!rows) {
+    target.textContent = "此快照缺少同行数据，请刷新后重试。";
+    return;
+  }
+  if (!query) {
+    target.textContent = "可查 " + fmtInt.format(Object.keys(rows).length) + " 只。按 Tushare 基础行业统计，剔除自身、ST 和无有效成交的股票。";
+    return;
+  }
+  const matches = Object.entries(rows).filter(([code, r]) =>
+    code.startsWith(query) || r.name.toUpperCase().includes(query));
+  if (!matches.length) {
+    target.textContent = "该快照没有匹配项。请检查代码、名称和交易状态，缺数据不能当作零上涨。";
+    return;
+  }
+  for (const [code, r] of matches.slice(0, 5)) {
+    const item = el("div", "peer-item");
+    item.append(el("strong", "", r.name + " · " + code.slice(0, 6)));
+    const breadth = r.peers >= 4 ? fmt1.format(100 * r.peer_up / r.peers) + "%" : "样本不足 4 只";
+    item.append(el("span", "", (r.industry || "行业未标注") + "　其他 " + r.peers + " 只中 " + r.peer_up + " 只上涨 · " + breadth));
+    const pick = snapshot.candidates?.items?.find(c => c.ts_code === code);
+    const details = pick ? [pick.tier, pick.exec_action, pick.risk_flags].filter(x => x && x !== "—").join(" · ") : "未列入本日候选";
+    item.append(el("span", "peer-note", details));
+    target.append(item);
+  }
+  if (matches.length > 5) target.append(el("div", "", "另有 " + (matches.length-5) + " 只，请继续输入。"));
+}
+
+byId("peer-query").addEventListener("input", renderPeerLookup);
+
 function render() {
   fillDate("top-date", snapshot.trade_date);
   fillDate("market-date", snapshot.trade_date);
@@ -1954,6 +1999,7 @@ function render() {
     dl.download = `A股盘后汇总_${snapshot.trade_date.replaceAll("-", "")}.xlsx`;
   }
   renderControl();
+  renderPeerLookup();
   renderStyleRadar();
   renderIndices();
   renderMarketCards();

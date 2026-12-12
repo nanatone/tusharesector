@@ -3,4 +3,6 @@ __pycache__/
 .env
 .secrets/
 .cache/
+private_review/
+research_data/
 python-embed/

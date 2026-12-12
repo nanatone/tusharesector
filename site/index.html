@@ -55,6 +55,12 @@
           <h1 id="control-title">盘后总控台</h1>
           <div class="period">数据截至 <time id="market-date"></time></div>
         </div>
+        <div class="peer-lookup">
+          <label for="peer-query">核对个股同行</label>
+          <input type="search" id="peer-query" class="search-input" placeholder="六位代码或简称" autocomplete="off">
+          <div id="peer-answer" aria-live="polite"></div>
+        </div>
+        <div class="gate-notice soft">环境分、仓位上限和隔日信心分均为经验规则分级，用于限制风险和组织观察顺序，不代表盈利概率或建议持仓比例。</div>
 
         <div class="control-grid">
           <div class="panel control-verdict" id="control-verdict">
@@ -67,7 +73,7 @@
             </div>
             <div class="verdict-kpi">
               <div>
-                <span class="metric-label">建议仓位上限</span>
+                <span class="metric-label">经验规则仓位上限</span>
                 <strong class="verdict-exposure" id="ctrl-exposure">—</strong>
               </div>
               <div>
@@ -80,7 +86,7 @@
           </div>
 
           <div class="panel rhythm-card">
-            <div class="subhead">三层情绪节奏与隔日预期</div>
+            <div class="subhead">情绪节奏与隔日观察</div>
             <div class="rhythm-block">
               <div class="rhythm-row">
                 <span class="rhythm-tag">Layer 1 全市场结构</span>
@@ -106,7 +112,7 @@
           </div>
 
           <div class="panel mainline-card">
-            <div class="subhead">主王者题材与主线共振轴</div>
+            <div class="subhead">重点题材与主线共振轴</div>
             <div id="ctrl-main-theme" class="main-theme-box"></div>
             <div class="sub-label">低位加速题材（观察备选）</div>
             <div id="ctrl-watch-themes" class="watch-list"></div>
@@ -424,14 +430,14 @@
           </table>
         </div>
         <div class="table-footer" id="theme-footer"></div>
-        <p class="method">题材模型基于 dc_concept 七因子双窗口评分（热度/强度/排名/涨停/主力净流入均值与斜率/涨幅），趋势加速度 = 10日得分 - 20日得分，自动剔除融资融券、沪深股通等噪音标签；支持全样本检索。</p>
+        <p class="method">题材模型基于 dc_concept 七因子双窗口评分（热度/强度/排名/涨停/主力净流入均值与斜率/涨幅），趋势加速度 = 10日得分 - 20日得分。★仅表示达到规则阈值，用于缩小研究范围，不代表次日上涨或可直接交易。</p>
       </section>
 
-      <!-- 7. 隔日个股买点候选 (next_day_buy_candidates) -->
+      <!-- 7. 隔日个股观察候选 (next_day_buy_candidates) -->
       <section id="new-listings-panel" class="section panel" aria-label="短历史板块"></section>
       <section id="sec-candidates" class="section panel" aria-labelledby="cand-title">
         <div class="section-heading">
-          <h2 id="cand-title">隔日个股买点候选（next_day_buy_candidates）</h2>
+          <h2 id="cand-title">隔日个股观察候选（next_day_buy_candidates）</h2>
           <div class="period" id="cand-summary"></div>
         </div>
 
@@ -460,7 +466,7 @@
         </div>
 
         <div class="table-wrap">
-          <table class="compact-table" aria-label="隔日个股买点候选表">
+          <table class="compact-table" aria-label="隔日个股观察候选表">
             <thead>
               <tr>
                 <th scope="col">股票 / 行业</th>
@@ -479,7 +485,7 @@
           </table>
         </div>
         <div class="table-footer" id="cand-footer"></div>
-        <p class="method">候选池取主线题材成分股、东财强净流入（占比≥3%）与近 3 日龙虎榜/游资池并集，剔除 ST 后按资金净流入、5日资金流、机构/股通/量化/游资席位等 15 项正向分位打分（0~100）；最终执行动作受盘后总控闸门约束。</p>
+        <p class="method">候选池取主线题材成分股、东财强净流入（占比≥3%）与近 3 日龙虎榜/游资池并集，剔除 ST 后按资金和席位等特征分位打分。A/B 是观察优先级，涨停后接力标的还需核对次日可成交性、板块承接和风险标签，当前分数未经长期可成交回测，不能视为买入建议。</p>
       </section>
 
       <!-- 7b. 指数抗跌/快涨韧性股池 -->
@@ -574,7 +580,7 @@
             <tbody id="etf-rows"></tbody>
           </table>
         </div>
-        <p class="method">总原则：保留每只 ETF 独立的趋势与回踩技术判定，但“今日动作”严格服从总控台开仓闸门；同步结合场内基金份额 5 日变化与前十大重仓股当日涨跌/资金流做二次确认。</p>
+        <p class="method">ETF 的趋势与缩量回踩属于技术观察线索，“今日动作”仍受总控和风格闸门限制。份额变化与前十大重仓股只作二次确认；缩量回踩本身不保证反弹，也不构成直接推荐。</p>
       </section>
 
       <!-- 9. 申万行业 PE/PB 十年历史分位估值判断 -->

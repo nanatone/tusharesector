@@ -478,6 +478,7 @@ def build_snapshot(
             "hot_limit_themes": hot_limit_themes,
         },
         "sectors": sectors,
+        "peer_review": analytics.peer_review(stock_basic_map or {}, stock_hist.get(latest_day, {})),
         "candidates": candidates_data,
         "etf": etf_data,
         "nhnl": nhnl_data,
@@ -968,7 +969,8 @@ def collect(token: str, nhnl_days: list[str]) -> dict:
         token, "index_daily", "ts_code,trade_date,close,pct_chg,amount",
         ts_code="000300.SH", start_date=hs300_start, end_date=latest_day,
     )
-    margin_dates_avail = sorted({str(r["trade_date"]) for r in margin_rows if r.get("trade_date")})
+    margin_coverage = analytics_extra.assess_margin_coverage(margin_rows)
+    margin_dates_avail = margin_coverage["complete_dates"]
     margin_days_20 = margin_dates_avail[-20:]
     margin_detail_by_day: dict[str, dict[str, list[float | None]]] = {}
     md_missing: list[str] = []

@@ -150,6 +150,25 @@ h3 { font-size: .98rem; }
 .chip { background: var(--subtle); color: var(--muted); border: 1px solid var(--line); font-weight: 500; }
 
 /* Gate Notice */
+.peer-lookup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 12px 0;
+  padding: 12px 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 14px;
+}
+.peer-lookup label { color: var(--teal); font-weight: 700; }
+.peer-lookup .search-input { min-width: 0; width: min(170px, 100%); }
+#peer-answer { flex: 1 1 400px; color: var(--muted); }
+.peer-item { display: flex; gap: 4px 14px; flex-wrap: wrap; padding: 3px 0; }
+.peer-item strong { color: var(--ink); }
+.peer-note { color: var(--teal); }
+
 .gate-notice {
   margin-bottom: 12px;
   padding: 9px 12px;
