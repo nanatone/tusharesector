@@ -4,7 +4,8 @@
   const pages = "https://nanatone.github.io/tusharesector/data/";
   const raw = "https://raw.githubusercontent.com/nanatone/tusharesector/main/site/data/";
   const dataBase = new URL("data/", document.currentScript.src).href;
-  const primary = fileMode ? pages : dataBase;
+  const inDesk = window.parent !== window && location.pathname === "/desk/sector/index.html";
+  const primary = fileMode || inDesk ? pages : dataBase;
   const id = name => document.getElementById(name);
   let selected = null, historyOpen = false, busy = false, lastCheck = 0, onlineOK = false;
   let statusMessage = "";
