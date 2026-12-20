@@ -5,11 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#142f41">
   <title>A 股盘后总控与板块趋势看板</title>
+  <script>
+    if (new URLSearchParams(location.search).get("view") === "market") {
+      document.documentElement.classList.add("market-entry");
+    }
+  </script>
+  <style>.market-entry body:not(.board-switcher) { visibility: hidden; }</style>
   <link rel="stylesheet" href="dashboard.css?v=20261212c">
   <script defer src="freshness.js?v=20261212c"></script>
   <script defer src="watchlist.js?v=20261212c"></script>
   <script defer src="dashboard.js?v=20261212c"></script>
-  <script defer src="reader.js?v=20261220a"></script>
+  <script defer src="reader.js?v=20261220b"></script>
 </head>
 <body>
   <header class="topbar">
@@ -33,7 +39,7 @@
         <a href="#sec-earnings">业绩断层</a>
       </nav>
       <div class="refresh-area">
-        <a class="dl-btn" id="open-market" href="https://nanatone.github.io/tusharesector/?view=market">ETF＋A股</a>
+        <a class="dl-btn" id="open-market" target="_top" href="https://nanatone.github.io/tusharesector/?view=market">ETF＋A股</a>
         <a class="dl-btn" href="guide.html">操作手册</a>
         <span id="refresh-status" role="status">正在读取快照</span>
         <a class="dl-btn" id="download-excel" hidden href="data/daily_report.xlsx" download="A股盘后汇总.xlsx" title="下载全量多表合一 Excel 工作簿">汇总 Excel</a>
