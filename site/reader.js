@@ -27,17 +27,16 @@
     return m?.schema_version === 6 && /^\d{4}-\d\d-\d\d$/.test(m.trade_date) &&
       Number.isFinite(Date.parse(m.generated_at)) && [m.snapshot_sha256,m.excel_sha256].every(h=>/^[a-f0-9]{64}$/.test(h));
   }
-  // The original reader still owns verification, freshness and the history gate.
-  const joined = new URLSearchParams(location.search).get("view") === "market";
-  if (joined) {
+  if (document.documentElement.classList.contains("market-entry")) {
     const style = document.createElement("link"), script = document.createElement("script");
     style.rel = "stylesheet";
-    style.href = new URL("../market.css?v=20261220a", dataBase);
-    script.src = new URL("../market.js?v=20261220a", dataBase);
-    script.onload = () => { if (selected) draw(); };
-    script.onerror = () => { id("open-market").textContent = "重试 ETF＋A股"; };
+    style.href = new URL("../market.css?v=20261220b", dataBase);
+    script.src = new URL("../market.js?v=20261220b", dataBase);
+    style.onerror = script.onerror = () => location.replace("./index.html");
     document.head.append(style,script);
+    return;
   }
+  if (window.parent !== window && id("open-market")) id("open-market").hidden = true;
   function use(bytes, m, base, source) {
     const next = JSON.parse(new TextDecoder().decode(bytes));
     if (next.trade_date !== m.trade_date || next.generated_at !== m.generated_at ||
@@ -71,9 +70,6 @@
     link.href = selected.base + "daily_report.xlsx" + (selected.base.startsWith("file:") ? "" : "?v=" + m.excel_sha256);
     link.download = "A股盘后汇总_" + m.trade_date.replaceAll("-","") + ".xlsx";
     id("load-error").hidden = true;
-    if (joined) document.dispatchEvent(new CustomEvent("sector:draw", {
-      detail:{data:snapshot, visible:current || historyOpen, current}
-    }));
   }
   async function offline() {
     const bundle = await new Promise((resolve,reject)=>{
@@ -93,7 +89,6 @@
   }
   async function refresh() {
     if (busy) return;
-    if (joined) document.dispatchEvent(new Event("sector:refresh"));
     busy = true; lastCheck = Date.now(); statusMessage = ""; onlineOK = false;
     id("refresh").disabled = true; id("refresh-status").textContent = "正在核对";
     try {
