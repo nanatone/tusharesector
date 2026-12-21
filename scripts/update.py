@@ -18,13 +18,14 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 try:
-    from scripts import analytics, analytics_extra, cache_store, daily_leaders, export_excel, publication, review_history
+    from scripts import analytics, analytics_extra, cache_store, daily_leaders, export_excel, price_signals, publication, review_history
 except ImportError:
     import analytics
     import analytics_extra
     import cache_store
     import daily_leaders
     import export_excel
+    import price_signals
     import publication
     import review_history
 
@@ -672,14 +673,19 @@ def _collect_sw_valuation_history(
     return series_map
 
 
-def load_leader_inputs(token, day, index_rows, read=query):
+def load_up_limits(token, day, read=query):
+    rows = read(token, "stk_limit", "ts_code,trade_date,up_limit", trade_date=day)
+    require_day(rows, "stk_limit", day, "ts_code")
+    return {r["ts_code"]: analytics.opt_float(r["up_limit"]) for r in rows}
+
+
+def load_leader_inputs(token, day, index_rows, read=query, *, upper_limits=None):
     """Combine dated DC membership pages, then refill missing or truncated concepts by code."""
     boards = {r["ts_code"]: r for r in index_rows
               if r["idx_type"] == "概念板块" and daily_leaders.is_topic(r["name"])}
     if not boards:
         raise ValueError(f"dc_index {day} 无概念")
-    limits = read(token, "stk_limit", "ts_code,trade_date,up_limit", trade_date=day)
-    require_day(limits, "stk_limit", day, "ts_code")
+    limits = load_up_limits(token, day, read) if upper_limits is None else upper_limits
     concepts = {k: {"name": r["name"], "members": {}} for k, r in boards.items()}
 
     def fetch(**params):
@@ -716,7 +722,7 @@ def load_leader_inputs(token, day, index_rows, read=query):
     missing = [code for code in boards if code == last or incomplete(code)]
     with ThreadPoolExecutor(max_workers=3) as pool:
         list(pool.map(refill, missing))
-    return concepts, {r["ts_code"]: r["up_limit"] for r in limits}
+    return concepts, limits
 
 
 def collect(token: str, nhnl_days: list[str], leader_history=None) -> dict:
@@ -1252,11 +1258,27 @@ def collect(token: str, nhnl_days: list[str], leader_history=None) -> dict:
         f"四红首日：{fr['first_day_count']} 只（放量≥1.5x {fr['v15_count']} / P0通过 {fr['p0_pass_count']}）",
         flush=True,
     )
+    # Use the exchange limits for each prior session, with the same latest-day data as the concept scan.
+    def stock_limits(day):
+        try:
+            return day, load_up_limits(token, day)
+        except ValueError as error:
+            print(f"{day} 涨停价暂不可核验：{error}", flush=True)
+            return day, {}
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        upper_limits = dict(pool.map(stock_limits, days[-10:]))
+    volumes = {day: {code: q["vol"] for code, q in daily_stock_history[day].items()} for day in days[-6:]}
+    snapshot["price_signals"] = price_signals.build(nhnl_days, daily_ohlc_270, volumes, upper_limits, stock_basic_map)
+    ps = snapshot["price_signals"]
+    print(f"个股形态扫描：未收盘涨停的持续上涨 {len(ps['steady']['items'])} 只 · "
+          f"长期压力线收盘突破或盘中越线 {len(ps['resistance']['items'])} 只", flush=True)
+
     # Keep these descriptive associations out of candidate construction and style gates.
     def inputs(day):
         rows = index_rows if day == latest_day else query(token, "dc_index", dc_index_fields, trade_date=day)
         require_day(rows, "dc_index", day, "ts_code")
-        return load_leader_inputs(token, day, rows)
+        return load_leader_inputs(token, day, rows, upper_limits=upper_limits.get(day))
 
     try:
         snapshot["daily_leaders"] = daily_leaders.build(days, daily_stock_history, inputs, leader_history)
@@ -1325,6 +1347,7 @@ def main() -> None:
         return
     if (current == latest and existing.get("schema_version") == SCHEMA_VERSION and
             "trend_breakout" in existing and "four_red" in existing and "daily_leaders" in existing and
+            "price_signals" in existing and not existing["price_signals"]["steady"]["missing_limit_days"] and
             (archive_dir / archive_name).is_file() and publication.complete(OUTPUT.parent, existing)):
         generated = datetime.fromisoformat(existing["generated_at"])
         late_cutoff = datetime.fromisoformat(latest + "T21:13:00+08:00")
@@ -1337,6 +1360,10 @@ def main() -> None:
     snapshot = collect(token, nhnl_days, existing.get("daily_leaders", {}).get("history"))
     if current == latest and "daily_leaders" in existing and "daily_leaders" not in snapshot:
         raise ValueError("主线数据暂缺，保留同日完整快照")
+    steady = snapshot["price_signals"]["steady"]
+    previous_steady = existing.get("price_signals", {}).get("steady")
+    if current == latest and previous_steady and not previous_steady["missing_limit_days"] and steady["missing_limit_days"]:
+        snapshot["price_signals"]["steady"] = previous_steady
     snapshot["trading_calendar"] = trading_calendar
     quotes = {d: cache_store.load_daily_day(d) or {} for d in nhnl_days[-24:]}
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
