@@ -11,10 +11,10 @@
     }
   </script>
   <style>.market-entry body:not(.board-switcher) { visibility: hidden; }</style>
-  <link rel="stylesheet" href="dashboard.css?v=20261212c">
+  <link rel="stylesheet" href="dashboard.css?v=20261221a">
   <script defer src="freshness.js?v=20261212c"></script>
   <script defer src="watchlist.js?v=20261212c"></script>
-  <script defer src="dashboard.js?v=20261212c"></script>
+  <script defer src="dashboard.js?v=20261221a"></script>
   <script defer src="reader.js?v=20261220b"></script>
 </head>
 <body>
@@ -121,7 +121,7 @@
           </div>
 
           <div class="panel mainline-card">
-            <div class="subhead">重点题材与主线共振轴</div>
+            <div class="subhead"><a class="leader-link" href="#daily-leaders">今日五大主线 ↓</a>趋势预判与主线共振轴</div>
             <div id="ctrl-main-theme" class="main-theme-box"></div>
             <div class="sub-label">低位加速题材（观察备选）</div>
             <div id="ctrl-watch-themes" class="watch-list"></div>
@@ -133,6 +133,52 @@
         <div class="risk-banner" id="ctrl-risks" hidden>
           <span class="risk-title">风控预警</span>
           <div class="risk-items" id="ctrl-risk-items"></div>
+        </div>
+
+        <div class="panel leader-panel" id="daily-leaders">
+          <div class="section-heading">
+            <h2>今日五大主线</h2>
+            <span class="period" id="leader-scope"></span>
+          </div>
+          <div id="leader-content" hidden>
+            <div class="table-wrap">
+              <table class="compact-table leader-table">
+                <thead><tr>
+                  <th>概念 · 点开看成分</th><th>强度分</th><th>今日</th><th>上涨占比</th>
+                  <th>近5日</th><th>量倍数</th><th>涨停 / 成分</th><th>成交额前三</th>
+                  <th id="leader-dates"></th><th>状态</th>
+                </tr></thead>
+                <tbody id="leader-rows"></tbody>
+              </table>
+            </div>
+            <div class="sub-label">前两日曾上榜 · 今日未进前五</div>
+            <div id="leader-track"></div>
+            <details class="leader-method">
+              <summary>评分口径与数据范围</summary>
+              按交易日匹配东方财富概念成分和 A 股行情，排除昨日涨停等交易标签。至少 5 只有行情的股票才参与评分。
+              当日等权涨幅、上涨占比、个股近 5 日累计涨幅均值、当日总成交量相对前 5 日均量的倍数、收盘涨停数（含 ST）
+              分别按全样本百分位计 30、20、20、15、15 分。五日收益只统计有完整记录的个股。
+              按综合分排序，仅收涨且至少一半成分上涨的概念可入榜。名次为筛选前综合排名，按各交易日的成分回看最近三期。
+              不同主线的成分可能重叠。强度仅用于复盘，不改变候选分级或开仓限制。
+            </details>
+          </div>
+          <dialog id="leader-dialog" aria-labelledby="leader-title">
+            <div class="section-heading">
+              <h2 id="leader-title"></h2>
+              <button type="button" id="leader-close">关闭</button>
+            </div>
+            <div id="leader-metrics" class="main-theme-box"></div>
+            <div class="section-heading leader-tools">
+              <input type="search" id="leader-search" class="search-input" aria-label="搜索主线成分股" placeholder="输入名称或代码" autocomplete="off">
+              <span class="period" id="leader-count"></span>
+            </div>
+            <div class="table-wrap">
+              <table class="compact-table">
+                <thead><tr><th>成分股</th><th>今日</th><th>成交额（亿）</th><th>原候选分级</th></tr></thead>
+                <tbody id="leader-stocks"></tbody>
+              </table>
+            </div>
+          </dialog>
         </div>
 
         <div class="panel style-radar-panel" id="style-radar-panel" hidden>

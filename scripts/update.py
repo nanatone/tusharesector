@@ -18,11 +18,12 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 try:
-    from scripts import analytics, analytics_extra, cache_store, export_excel, publication, review_history
+    from scripts import analytics, analytics_extra, cache_store, daily_leaders, export_excel, publication, review_history
 except ImportError:
     import analytics
     import analytics_extra
     import cache_store
+    import daily_leaders
     import export_excel
     import publication
     import review_history
@@ -671,7 +672,54 @@ def _collect_sw_valuation_history(
     return series_map
 
 
-def collect(token: str, nhnl_days: list[str]) -> dict:
+def load_leader_inputs(token, day, index_rows, read=query):
+    """Combine dated DC membership pages, then refill missing or truncated concepts by code."""
+    boards = {r["ts_code"]: r for r in index_rows
+              if r["idx_type"] == "概念板块" and daily_leaders.is_topic(r["name"])}
+    if not boards:
+        raise ValueError(f"dc_index {day} 无概念")
+    limits = read(token, "stk_limit", "ts_code,trade_date,up_limit", trade_date=day)
+    require_day(limits, "stk_limit", day, "ts_code")
+    concepts = {k: {"name": r["name"], "members": {}} for k, r in boards.items()}
+
+    def fetch(**params):
+        rows = read(token, "dc_member", "trade_date,ts_code,con_code,name", trade_date=day, limit=8000, **params)
+        if any(r["trade_date"] != day or not r["con_code"] for r in rows):
+            raise ValueError(f"dc_member {day} 日期或代码异常")
+        return rows
+
+    # Tushare allows offsets through 100000. The last overlapping page is deduplicated by code.
+    last = None
+    for offset in [*range(0, 100000, 8000), 100000]:
+        page = fetch(offset=offset)
+        if not page and not offset:
+            raise ValueError(f"dc_member {day} 无成分")
+        for r in page:
+            if r["ts_code"] in concepts:
+                concepts[r["ts_code"]]["members"][r["con_code"]] = r["name"]
+        if len(page) < 8000:
+            last = None
+            break
+        last = page[-1]["ts_code"]
+
+    def incomplete(code):
+        board = boards[code]
+        minimum = (board["up_num"] or 0) + (board["down_num"] or 0)
+        return len(concepts[code]["members"]) < max(1, minimum)
+
+    def refill(code):
+        rows = fetch(ts_code=code)
+        concepts[code]["members"] = {r["con_code"]: r["name"] for r in rows if r["ts_code"] == code}
+        if incomplete(code):
+            raise ValueError(f"dc_member {day} {code} 成分不足")
+
+    missing = [code for code in boards if code == last or incomplete(code)]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(refill, missing))
+    return concepts, {r["ts_code"]: r["up_limit"] for r in limits}
+
+
+def collect(token: str, nhnl_days: list[str], leader_history=None) -> dict:
     ext_days = nhnl_days[-INDEX_LOOKBACK:]
     days = nhnl_days[-WINDOW:]
     limit_days = nhnl_days[-(WINDOW + 1):]
@@ -762,12 +810,13 @@ def collect(token: str, nhnl_days: list[str]) -> dict:
     dc_concept_fields = "theme_code,trade_date,name,pct_change,hot,sort,strength,z_t_num,main_change,lead_stock,lead_stock_pct_change"
 
     def _fetch_one_day(day: str):
-        stocks = query(token, "daily", "ts_code,trade_date,open,high,low,close,pre_close,pct_chg,amount", trade_date=day)
+        stocks = query(token, "daily", "ts_code,trade_date,open,high,low,close,pre_close,pct_chg,amount,vol", trade_date=day)
         require_day(stocks, "daily", day, "ts_code")
         if len(stocks) >= 6000:
             raise ValueError(f"daily {day} 可能已达到单次返回上限，无法确认全市场覆盖")
         stock_map = {
-            r["ts_code"]: {"pct_chg": float(r["pct_chg"]), "amount": float(r["amount"])}
+            r["ts_code"]: {"pct_chg": float(r["pct_chg"]), "amount": float(r["amount"]),
+                           "close": float(r["close"]), "vol": float(r["vol"])}
             for r in stocks
         }
         packed_ohlc = _pack_daily_ohlc(stocks)
@@ -1203,6 +1252,17 @@ def collect(token: str, nhnl_days: list[str]) -> dict:
         f"四红首日：{fr['first_day_count']} 只（放量≥1.5x {fr['v15_count']} / P0通过 {fr['p0_pass_count']}）",
         flush=True,
     )
+    # Keep these descriptive associations out of candidate construction and style gates.
+    def inputs(day):
+        rows = index_rows if day == latest_day else query(token, "dc_index", dc_index_fields, trade_date=day)
+        require_day(rows, "dc_index", day, "ts_code")
+        return load_leader_inputs(token, day, rows)
+
+    try:
+        snapshot["daily_leaders"] = daily_leaders.build(days, daily_stock_history, inputs, leader_history)
+        print(f"当日主线已评分 {snapshot['daily_leaders']['ranked_count']} 个概念", flush=True)
+    except ValueError as error:
+        print(f"当日主线数据不足，保留其他看板模块：{error}", flush=True)
     return snapshot
 
 
@@ -1264,7 +1324,7 @@ def main() -> None:
         print(f"保留较新交易日 {current}")
         return
     if (current == latest and existing.get("schema_version") == SCHEMA_VERSION and
-            "trend_breakout" in existing and "four_red" in existing and
+            "trend_breakout" in existing and "four_red" in existing and "daily_leaders" in existing and
             (archive_dir / archive_name).is_file() and publication.complete(OUTPUT.parent, existing)):
         generated = datetime.fromisoformat(existing["generated_at"])
         late_cutoff = datetime.fromisoformat(latest + "T21:13:00+08:00")
@@ -1274,7 +1334,9 @@ def main() -> None:
                 export_excel.export_four_workbooks(existing, args.split_excel_dir)
             print(f"已校验完整发布至 {current}")
             return
-    snapshot = collect(token, nhnl_days)
+    snapshot = collect(token, nhnl_days, existing.get("daily_leaders", {}).get("history"))
+    if current == latest and "daily_leaders" in existing and "daily_leaders" not in snapshot:
+        raise ValueError("主线数据暂缺，保留同日完整快照")
     snapshot["trading_calendar"] = trading_calendar
     quotes = {d: cache_store.load_daily_day(d) or {} for d in nhnl_days[-24:]}
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)

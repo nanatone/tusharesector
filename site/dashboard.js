@@ -193,6 +193,126 @@ let snapshot = null;
 
 // ── 1. Control Panel ──────────────────────────────────────────────────────────
 
+const leaderLabels = new Map();
+
+function leaderNote(code) {
+  const labels = leaderLabels.get(code);
+  if (!labels) return "";
+  return [labels.today.length && "今日主线 · " + labels.today.join("、"),
+          labels.prior.length && "前期主线 · " + labels.prior.join("、")].filter(Boolean).join("　");
+}
+
+function appendLeaderNote(cell, code) {
+  const note = leaderNote(code);
+  if (note) cell.append(el("span", "cell-sub wrap", note));
+}
+
+function showLeader(row, ranks, dates) {
+  const dialog = byId("leader-dialog");
+  const search = byId("leader-search");
+  const picks = new Map(snapshot.candidates.items.map(r => [r.ts_code, r]));
+  byId("leader-title").textContent = row.name + " · " + row.status;
+  byId("leader-metrics").replaceChildren(
+    el("div", "", `今日 ${signedPct(row.pct)}　上涨 ${fmt1.format(row.up_pct)}%　近5日 ${signedPct(row.return5)}`),
+    el("div", "", `强度 ${fmt2.format(row.score)}　量倍数 ${fmt2.format(row.volume_ratio)}×　涨停 ${row.limit_count} 只`),
+    el("div", "muted", `综合排名　${dates}`),
+    el("strong", "", ranks),
+  );
+  function renderMembers() {
+    const q = search.value.trim().toLowerCase();
+    const members = row.members.filter(s => (s.code + " " + s.name).toLowerCase().includes(q));
+    byId("leader-count").textContent = `成交额排序 · ${members.length} / ${row.members.length} 只`;
+    byId("leader-stocks").replaceChildren(...members.map(s => {
+      const tr = el("tr");
+      const pick = picks.get(s.code);
+      const name = tr.insertCell();
+      name.append(el("strong", "", s.name), el("span", "cell-sub", s.code));
+      tr.append(el("td", changeClass(s.pct), signedPct(s.pct)), el("td", "", fmt2.format(s.amount_yi)));
+      if (s.limit_up) tr.cells[1].append(el("span", "cell-sub", "涨停"));
+      const tier = tr.insertCell();
+      tier.textContent = pick?.tier || "未入候选";
+      if (pick) tier.append(el("span", "cell-sub wrap", pick.exec_action));
+      return tr;
+    }));
+  }
+  search.value = "";
+  search.oninput = renderMembers;
+  renderMembers();
+  byId("leader-close").onclick = () => dialog.close();
+  dialog.showModal();
+  dialog.querySelector(".table-wrap").scrollTop = 0;
+}
+
+function renderDailyLeaders() {
+  const data = snapshot.daily_leaders;
+  leaderLabels.clear();
+  byId("leader-dialog").close();
+  byId("leader-content").hidden = !data;
+  if (!data) {
+    byId("leader-scope").textContent = "本期缺少可核验的主线数据";
+    return;
+  }
+  const days = Object.keys(data.history).sort();
+  const dates = days.map(d => d.slice(4, 6) + "/" + d.slice(6)).join(" → ");
+  const latest = data.history[days.at(-1)];
+  byId("leader-scope").textContent = `${snapshot.trade_date} · ${data.ranked_count} 个概念参与评分 · 仅作盘后观察`;
+  byId("leader-dates").textContent = "排名　" + dates;
+  byId("leader-dates").title = "近三个交易日的全样本综合排名";
+  const ranks = row => [...row.prior_ranks, latest.ranks[row.code]].map(n => n ?? "—").join(" → ");
+  function topicButton(row, key) {
+    const btn = el("button", "", row.name);
+    btn.type = "button";
+    btn.title = row.status + " · 近三日排名 " + ranks(row) + " · 查看成分";
+    btn.onclick = () => showLeader(row, ranks(row), dates);
+    for (const s of row.members) {
+      if (!leaderLabels.has(s.code)) leaderLabels.set(s.code, {today: [], prior: []});
+      leaderLabels.get(s.code)[key].push(row.name);
+    }
+    return btn;
+  }
+  const rows = data.top.map((r, i) => {
+    const tr = el("tr");
+    tr.insertCell().append(el("span", "muted", `${i + 1}　`), topicButton(r, "today"));
+    tr.insertCell().append(el("strong", "", fmt2.format(r.score)));
+    tr.append(
+      el("td", changeClass(r.pct), signedPct(r.pct)), el("td", "", fmt1.format(r.up_pct) + "%"),
+      el("td", changeClass(r.return5), signedPct(r.return5)), el("td", "", fmt2.format(r.volume_ratio) + "×"),
+      el("td", "", `${r.limit_count} / ${r.members.length}`),
+      el("td", "", r.members.slice(0, 3).map(s => s.name).join("、")), el("td", "", ranks(r)),
+    );
+    tr.insertCell().append(el("span", "badge " + (r.status === "新上榜" ? "tone-neutral" : "tone-info"), r.status));
+    return tr;
+  });
+  if (!rows.length) {
+    const tr = el("tr");
+    tr.insertCell().colSpan = 10;
+    tr.cells[0].textContent = "今日没有同时收涨且至少半数成分上涨的概念";
+    rows.push(tr);
+  }
+  byId("leader-rows").replaceChildren(...rows);
+  const track = byId("leader-track");
+  track.replaceChildren();
+  const pending = new Map(data.tracking.map(r => [r.code, r]));
+  for (const day of days.slice(0, -1).reverse()) {
+    const line = el("div", "watch-list");
+    line.append(el("span", "muted", day.slice(4, 6) + "/" + day.slice(6)));
+    for (const {code} of data.history[day].top) {
+      const r = pending.get(code);
+      if (!r) continue;
+      pending.delete(code);
+      if (!r.members.length) {
+        line.append(el("span", "muted", r.name + " · 数据不足"));
+        continue;
+      }
+      const btn = topicButton(r, "prior");
+      btn.append(el("span", changeClass(r.pct), " " + signedPct(r.pct)));
+      line.append(btn);
+    }
+    if (line.childElementCount > 1) track.append(line);
+  }
+  if (!track.childElementCount) track.append(el("span", "muted", "近两日没有退出项"));
+}
+
 function renderControl() {
   const ctrl = snapshot.control;
   if (!ctrl) return;
@@ -854,7 +974,7 @@ function renderCandidates() {
     if (state.candLhbOnly && !r.seat_structure) return false;
     if (state.candGoldmanOnly && !r.goldman_hit) return false;
     if (query) {
-      const hay = `${r.name} ${r.ts_code} ${r.industry || ""} ${(r.themes || []).join(" ")} ${r.sources || ""} ${(r.hm_names || []).join(" ")}`.toLowerCase();
+      const hay = `${r.name} ${r.ts_code} ${r.industry || ""} ${(r.themes || []).join(" ")} ${leaderNote(r.ts_code)} ${r.sources || ""} ${(r.hm_names || []).join(" ")}`.toLowerCase();
       if (!hay.includes(query)) return false;
     }
     return true;
@@ -929,6 +1049,7 @@ function renderCandidates() {
     if (r.themes && r.themes.length) {
       srcTd.append(el("span", "cell-sub wrap", r.themes.join("、")));
     }
+    appendLeaderNote(srcTd, r.ts_code);
 
     // 5. 当日 / 5日
     const pctTd = tr.insertCell();
@@ -1893,7 +2014,7 @@ function renderResilience() {
     if (state.resFlow === "inflow1" && !(r.inflow_yi > 0)) return false;
     if (state.resFlow === "inflow5" && !(r.d5_inflow_yi > 0)) return false;
     if (query) {
-      const hay = `${r.name} ${r.ts_code} ${r.industry || ""} ${(r.themes || []).join(" ")}`.toLowerCase();
+      const hay = `${r.name} ${r.ts_code} ${r.industry || ""} ${(r.themes || []).join(" ")} ${leaderNote(r.ts_code)}`.toLowerCase();
       if (!hay.includes(query)) return false;
     }
     return true;
@@ -1960,6 +2081,7 @@ function renderResilience() {
     const thTd = tr.insertCell();
     thTd.className = "left";
     thTd.append(el("span", "cell-sub wrap", (r.themes || []).join("、") || r.industry || "—"));
+    appendLeaderNote(thTd, r.ts_code);
 
     const mfTd = tr.insertCell();
     mfTd.append(el("span", changeClass(r.inflow_yi || 0), signedNum(r.inflow_yi, 2, "亿")));
@@ -2119,7 +2241,7 @@ function renderTrendBreakout() {
     if (state.tbMv !== "all" && r.mv_tier !== state.tbMv) return false;
     if (hasPool && state.tbBlindspotOnly && localQmtPool.codes.has(r.ts_code)) return false;
     if (query) {
-      const hay = `${r.name} ${r.ts_code} ${r.industry || ""} ${r.signal || ""} ${(r.themes || []).join(" ")} ${(r.fund_tags || []).join(" ")} ${(r.nh_flags || []).join(" ")}`.toLowerCase();
+      const hay = `${r.name} ${r.ts_code} ${r.industry || ""} ${r.signal || ""} ${(r.themes || []).join(" ")} ${leaderNote(r.ts_code)} ${(r.fund_tags || []).join(" ")} ${(r.nh_flags || []).join(" ")}`.toLowerCase();
       if (!hay.includes(query)) return false;
     }
     return true;
@@ -2174,6 +2296,7 @@ function renderTrendBreakout() {
     }
     const mvTxt = r.circ_mv_yi !== null && r.circ_mv_yi !== undefined ? ` · 流值${fmtInt.format(r.circ_mv_yi)}亿` : "";
     nameTd.append(el("span", "cell-sub", `${r.ts_code}${r.industry ? ` · ${r.industry}` : ""} (${r.style || "—"})${mvTxt}`));
+    appendLeaderNote(nameTd, r.ts_code);
 
     // 2. 突破信号 / 趋势分
     const sigTd = tr.insertCell();
@@ -2312,7 +2435,7 @@ function renderFourRed() {
     if (state.frMv !== "all" && r.mv_tier !== state.frMv) return false;
     if (hasPool && state.frBlindspotOnly && localQmtPool.codes.has(r.ts_code)) return false;
     if (query) {
-      const hay = `${r.name} ${r.ts_code} ${r.industry || ""} ${r.tier || ""} ${r.p0_reasons || ""} ${(r.fund_tags || []).join(" ")}`.toLowerCase();
+      const hay = `${r.name} ${r.ts_code} ${r.industry || ""} ${r.tier || ""} ${r.p0_reasons || ""} ${leaderNote(r.ts_code)} ${(r.fund_tags || []).join(" ")}`.toLowerCase();
       if (!hay.includes(query)) return false;
     }
     return true;
@@ -2366,6 +2489,7 @@ function renderFourRed() {
     }
     const mvTxt = r.circ_mv_yi !== null && r.circ_mv_yi !== undefined ? ` · 流值${fmtInt.format(r.circ_mv_yi)}亿` : "";
     nameTd.append(el("span", "cell-sub", `${r.ts_code}${r.industry ? ` · ${r.industry}` : ""} (${r.style || "—"})${mvTxt}`));
+    appendLeaderNote(nameTd, r.ts_code);
 
     // 2. 四红状态 / 评分
     const tierTd = tr.insertCell();
@@ -2460,6 +2584,7 @@ function renderPeerLookup() {
     const pick = snapshot.candidates?.items?.find(c => c.ts_code === code);
     const details = pick ? [pick.tier, pick.exec_action, pick.risk_flags].filter(x => x && x !== "—").join(" · ") : "未列入本日候选";
     item.append(el("span", "peer-note", details));
+    appendLeaderNote(item, code);
     target.append(item);
   }
   if (matches.length > 5) target.append(el("div", "", "另有 " + (matches.length-5) + " 只，请继续输入。"));
@@ -2474,6 +2599,7 @@ function render() {
   if (dl && snapshot.trade_date) {
     dl.download = `A股盘后汇总_${snapshot.trade_date.replaceAll("-", "")}.xlsx`;
   }
+  renderDailyLeaders();
   renderControl();
   renderPeerLookup();
   renderStyleRadar();
