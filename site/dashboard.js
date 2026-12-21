@@ -289,6 +289,10 @@ function renderDailyLeaders() {
     tr.cells[0].textContent = "今日没有同时收涨且至少半数成分上涨的概念";
     rows.push(tr);
   }
+  // The dashboard is hidden until the first snapshot has been rendered.
+  if (location.hash === "#daily-leaders" && !byId("leader-rows").childElementCount) {
+    requestAnimationFrame(() => byId("daily-leaders").scrollIntoView({behavior: "instant"}));
+  }
   byId("leader-rows").replaceChildren(...rows);
   const track = byId("leader-track");
   track.replaceChildren();
