@@ -185,6 +185,31 @@ h3 { font-size: .98rem; }
   border-color: #f2d19b;
 }
 
+.tb-header-actions { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; }
+#price-scan-actions button { color: var(--teal); background: var(--paper); }
+#price-scan-actions button:hover { background: var(--teal-soft); }
+#price-scan-dialog {
+  width: min(860px, 94vw);
+  max-height: 88dvh;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px;
+}
+#price-scan-dialog::backdrop { background: rgb(10 32 46 / 45%); }
+#price-scan-dialog .table-wrap { max-height: 52dvh; }
+#price-scan-dialog .section-heading .period { margin-top: 4px; }
+#price-scan-coverage { color: var(--warn); margin: 0 0 8px; }
+#price-scan-dialog th { z-index: 1; }
+.price-scan-trials summary { cursor: pointer; color: var(--teal); }
+.price-scan-trials .cell-sub { white-space: nowrap; }
+@media (max-width: 640px) {
+  #price-scan-dialog { padding: 12px; }
+  #price-scan-dialog table.compact-table :is(th,td) { font-size: .72rem; padding-inline: 3px; }
+  #price-scan-dialog td .cell-sub { font-size: .66rem; }
+  #price-scan-search { width: min(158px, 100%); }
+}
+
 /* 1. Control Panel */
 .control-grid {
   display: grid;

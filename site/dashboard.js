@@ -2181,6 +2181,126 @@ async function copyBreakoutText(text, label, statusId = "tb-copy-status") {
   }, 4000);
 }
 
+const priceScanDialog = byId("price-scan-dialog");
+const priceScanFilter = byId("price-scan-filter");
+const priceScanSearch = byId("price-scan-search");
+const priceScanModes = {
+  steady: {
+    title: "持续上涨未涨停",
+    columns: ["股票 / 行业", "近5日", "近10日", "今日 / 前5日均额"],
+    options: [["all", "全部持续上涨"], ["streak", "至少连续5日收涨"], ["mainline", "命中今日主线"]],
+    method: "近5日中至少4日上涨且累计涨幅≥3%，或近10日中至少7日上涨且累计涨幅≥6%。窗口内无收盘涨停，单日涨幅≤5%，收盘最大回撤≤2.5%。此前5个交易日平均成交额至少5000万元。超额以同期全市场累计收益中位数为基准，连涨天数在近10个交易日内统计。剔除 ST 和退市整理股。",
+  },
+  resistance: {
+    title: "长期压力突破",
+    columns: ["股票 / 行业", "压力位 / 收盘", "日内最高 / 量倍数", "独立试压"],
+    options: [["close", "收盘确认突破"], ["intraday", "盘中越线，收盘未站上"]],
+    method: "用过去90个交易日的前复权高点寻找压力位。波峰严格高于前后各两日，保留距最高波峰3%以内的高点。两次试压至少间隔5日，其间至少回落3%。首末相隔至少20日，首次试压以来收盘未站上这些高点的均价。量倍数为当日成交量除以前5日均量。",
+  },
+};
+
+function steadyCell(tr, row, n) {
+  const cell = tr.insertCell();
+  const w = row.windows.find(x => x.days === n);
+  if (!w) {
+    cell.textContent = "—";
+    return;
+  }
+  cell.append(`${w.up_days}/${n}　`, el("strong", changeClass(w.return_pct), signedPct(w.return_pct)),
+    el("span", "cell-sub", "回撤 " + signedPct(w.drawdown_pct)),
+    el("span", "cell-sub", "超额 " + signedNum(w.excess_pct, 2, "点")));
+}
+
+function renderPriceScan() {
+  const key = priceScanDialog.dataset.mode;
+  const scan = snapshot.price_signals[key];
+  const q = priceScanSearch.value.trim().toLowerCase();
+  const filter = priceScanFilter.value;
+  const isSteady = key === "steady";
+  const rows = scan.items.filter(r => {
+    if (isSteady && filter === "streak" && r.streak < 5) return false;
+    if (isSteady && filter === "mainline" && !leaderLabels.get(r.ts_code)?.today.length) return false;
+    if (!isSteady && r.status !== filter) return false;
+    return [r.name, r.ts_code, r.industry, leaderNote(r.ts_code)].join(" ").toLowerCase().includes(q);
+  });
+  byId("price-scan-date").textContent = snapshot.trade_date +
+    (isSteady ? "" : " · " + fmtInt.format(scan.scanned) + " 只满足日线条件");
+  byId("price-scan-count").textContent = fmtInt.format(rows.length) + " 只";
+  const coverage = byId("price-scan-coverage");
+  const missingDays = isSteady ? scan.missing_limit_days.length : 0;
+  coverage.hidden = !isSteady || (!missingDays && !scan.unchecked_count);
+  coverage.textContent = missingDays ? `近 10 日有 ${missingDays} 日涨停价缺失，相关窗口未计入` :
+    (coverage.hidden ? "" : `另有 ${scan.unchecked_count} 只的涨停价核验不足`);
+  const body = byId("price-scan-rows");
+  body.replaceChildren(...rows.map(r => {
+    const tr = el("tr");
+    const stock = tr.insertCell();
+    stock.className = "left";
+    stock.append(el("strong", "", r.name),
+      el("span", "cell-sub", r.ts_code + (r.industry ? " · " + r.industry : "")));
+    appendLeaderNote(stock, r.ts_code);
+    if (isSteady) {
+      if (r.streak >= 5) stock.append(el("span", "cell-sub", `连续 ${r.streak} 日收涨`));
+      steadyCell(tr, r, 5);
+      steadyCell(tr, r, 10);
+      tr.insertCell().append(el("strong", changeClass(r.pct_today), signedPct(r.pct_today)),
+        el("span", "cell-sub", fmt2.format(r.avg_amount_yi) + " 亿"));
+    } else {
+      tr.insertCell().append(
+        el("strong", "", fmt2.format(r.level)),
+        el("span", "cell-sub", "收 " + fmt2.format(r.close)),
+        el("span", "cell-sub " + changeClass(r.distance_pct), signedPct(r.distance_pct)));
+      tr.insertCell().append(
+        el("strong", "", fmt2.format(r.high)),
+        el("span", "cell-sub " + changeClass(r.pct_today), signedPct(r.pct_today)),
+        el("span", "cell-sub", r.volume_ratio === null ? "量倍数 —" : fmt2.format(r.volume_ratio) + "×"));
+      const trials = el("details", "price-scan-trials");
+      trials.append(el("summary", "", `${r.trials.length} 次 / ${r.span} 日`),
+        ...r.trials.map(([day, price]) =>
+          el("span", "cell-sub", day.slice(4, 6) + "/" + day.slice(6) + "　" + fmt2.format(price))));
+      tr.insertCell().append(trials);
+    }
+    return tr;
+  }));
+  if (!rows.length) {
+    const row = body.insertRow();
+    const cell = row.insertCell();
+    cell.colSpan = 4;
+    cell.textContent = "没有匹配的记录";
+  }
+}
+
+document.querySelectorAll("[data-price-scan]").forEach(btn => btn.addEventListener("click", () => {
+  const mode = btn.dataset.priceScan;
+  const view = priceScanModes[mode];
+  priceScanDialog.dataset.mode = mode;
+  byId("price-scan-title").textContent = view.title;
+  byId("price-scan-method").textContent = view.method;
+  byId("price-scan-head").replaceChildren(...view.columns.map(title => el("th", "", title)));
+  priceScanFilter.replaceChildren(...view.options.map(([value, label]) => new Option(label, value)));
+  priceScanSearch.value = "";
+  renderPriceScan();
+  priceScanDialog.showModal();
+  priceScanDialog.querySelector(".table-wrap").scrollTop = 0;
+}));
+byId("price-scan-close").onclick = () => priceScanDialog.close();
+priceScanSearch.addEventListener("input", renderPriceScan);
+priceScanFilter.addEventListener("change", renderPriceScan);
+
+function refreshPriceScan() {
+  const actions = byId("price-scan-actions");
+  const first = actions.hidden;
+  actions.hidden = !snapshot.price_signals;
+  if (actions.hidden) {
+    priceScanDialog.close();
+    return;
+  }
+  if (first && location.hash === "#sec-breakout") {
+    requestAnimationFrame(() => byId("sec-breakout").scrollIntoView({behavior: "instant"}));
+  }
+  if (priceScanDialog.open) renderPriceScan();
+}
+
 function renderTrendBreakout() {
   const sec = byId("sec-breakout");
   const tb = snapshot.trend_breakout;
@@ -2618,6 +2738,7 @@ function render() {
   renderCandidates();
   renderResilience();
   renderTrendBreakout();
+  refreshPriceScan();
   renderFourRed();
   renderEtf();
   renderValuation();

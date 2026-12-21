@@ -11,10 +11,10 @@
     }
   </script>
   <style>.market-entry body:not(.board-switcher) { visibility: hidden; }</style>
-  <link rel="stylesheet" href="dashboard.css?v=20261221a">
+  <link rel="stylesheet" href="dashboard.css?v=20261221c">
   <script defer src="freshness.js?v=20261212c"></script>
   <script defer src="watchlist.js?v=20261212c"></script>
-  <script defer src="dashboard.js?v=20261221b"></script>
+  <script defer src="dashboard.js?v=20261221c"></script>
   <script defer src="reader.js?v=20261220b"></script>
 </head>
 <body>
@@ -593,7 +593,13 @@
       <section id="sec-breakout" class="section panel" aria-labelledby="tb-title" hidden>
         <div class="section-heading">
           <h2 id="tb-title">全市场趋势突破雷达（机构慢牛 / 平台突破 / QMT 池外盲区）</h2>
-          <div class="period" id="tb-summary">—</div>
+          <div class="tb-header-actions">
+            <div class="period" id="tb-summary">—</div>
+            <div id="price-scan-actions" class="switcher" role="group" aria-label="个股形态" hidden>
+              <button type="button" data-price-scan="steady" aria-haspopup="dialog">持续上涨未涨停</button>
+              <button type="button" data-price-scan="resistance" aria-haspopup="dialog">长期压力突破</button>
+            </div>
+          </div>
         </div>
 
         <div class="tb-kpis" id="tb-kpis"></div>
@@ -665,6 +671,31 @@
         </div>
         <div class="table-footer" id="tb-footer"></div>
         <p class="method">全市场 5,500+ 只非 ST 个股每日自动扫描（要求日成交额 ≥ 2 亿元、满 126 日历史、完整多头排列 C &gt; MA20 &gt; MA60 &gt; MA120 且 MA20 上行 / MA60 走平向上），专门捕捉短线题材榜容易漏掉的机构慢牛、窄幅平台起爆、60/120/250 日新高突破与缩量回踩 MA20 二买机会；执行动作服从总控与科技/非科技风格双闸门。本地导入 QMT 池文件仅在浏览器内存中比对并保存在本机 localStorage，绝不上传云端。</p>
+        <dialog id="price-scan-dialog" aria-labelledby="price-scan-title">
+          <div class="section-heading">
+            <div>
+              <h2 id="price-scan-title"></h2>
+              <div class="period" id="price-scan-date"></div>
+            </div>
+            <button type="button" class="expand-btn" id="price-scan-close">关闭</button>
+          </div>
+          <div class="controls-bar">
+            <select id="price-scan-filter" class="select-input" aria-label="筛选形态"></select>
+            <input type="search" id="price-scan-search" class="search-input" aria-label="搜索个股形态" placeholder="搜索名称、代码或题材" autocomplete="off">
+            <span id="price-scan-count" class="period" role="status"></span>
+          </div>
+          <div id="price-scan-coverage" class="period" hidden></div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="筛选结果">
+            <table class="compact-table">
+              <thead><tr id="price-scan-head"></tr></thead>
+              <tbody id="price-scan-rows"></tbody>
+            </table>
+          </div>
+          <details class="leader-method">
+            <summary>筛选口径</summary>
+            <p id="price-scan-method"></p>
+          </details>
+        </dialog>
       </section>
 
       <!-- 7d. 全市场四红首日扫描（4RED / hc4_P1 日线口径） -->
