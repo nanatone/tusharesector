@@ -801,3 +801,10 @@ main, .section, .panel, .control-grid > *, .bm-grid > *, .style-radar-grid > * {
   table { font-size: .76rem; }
   th, td { padding: 6px 5px; }
 }
+.brief-link { margin-right: auto; font-size: .86rem; font-weight: 650; color: #145d89; text-underline-offset: 3px; }
+@media (max-width: 420px) {
+  #sec-control > .section-heading { gap: 5px; }
+  #sec-control > .section-heading .period { font-size: 0; }
+  #market-date { font-size: .75rem; }
+  .brief-link { font-size: .78rem; }
+}

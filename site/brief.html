@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#102e56">
+  <title>每日收盘速读 · 沪深北 A 股</title>
+  <link rel="stylesheet" href="brief.css">
+  <script defer src="freshness.js"></script>
+  <script defer src="brief.js"></script>
+</head>
+<body>
+  <header>
+    <div class="head"><a class="brand" href="#today">每日收盘速读</a><span>沪深北 A 股</span>
+      <time id="date"></time><a class="return" href="./index.html">返回看板</a></div>
+    <nav aria-label="阅读目录"></nav>
+  </header>
+  <main>
+    <div id="notice" role="status">正在核对收盘数据…</div>
+    <article id="page"></article>
+    <footer hidden><div id="stamp"></div><div>数据用于盘后复盘。资金为估算，筛选与回看不代表交易指令或可实现收益。</div></footer>
+  </main>
+  <dialog aria-labelledby="dialog-title">
+    <div class="dialog-head"><h2 id="dialog-title"></h2><button type="button" id="close" aria-label="关闭明细">关闭 ×</button></div>
+    <div class="tools"><input type="search" id="find" placeholder="搜索名称、代码或行业" aria-label="搜索当前名单"><span id="found" aria-live="polite"></span></div>
+    <div id="detail"></div>
+    <div id="paging"></div>
+  </dialog>
+</body>
+</html>

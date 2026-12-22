@@ -127,7 +127,7 @@ def _tested_level(closes, highs):
     return level, trials
 
 
-def _resistance(days, ohlc, volumes, stocks):
+def _resistance(days, ohlc, volumes, stocks, *, include_st=False):
     dates = days[-91:]
     markets = [ohlc.get(d, {}) for d in dates]
     vol_days = [volumes.get(d, {}) for d in dates[-6:]]
@@ -137,6 +137,9 @@ def _resistance(days, ohlc, volumes, stocks):
         return {"items": items, "scanned": scanned}
     for code in markets[-1]:
         equity = _equity(code, stocks)
+        if not equity and include_st:
+            stock = stocks.get(code, {})
+            equity = {"ts_code": code, "name": stock.get("name") or code, "industry": stock.get("industry")}
         if not equity:
             continue
         quotes = [m.get(code) for m in markets]
