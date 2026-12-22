@@ -18,10 +18,12 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 try:
-    from scripts import analytics, analytics_extra, cache_store, daily_leaders, export_excel, price_signals, publication, review_history
+    from scripts import analytics, analytics_extra, brief_feeds, cache_store, closing, daily_leaders, export_excel, price_signals, publication, review_history
 except ImportError:
     import analytics
     import analytics_extra
+    import brief_feeds
+    import closing
     import cache_store
     import daily_leaders
     import export_excel
@@ -725,7 +727,35 @@ def load_leader_inputs(token, day, index_rows, read=query, *, upper_limits=None)
     return concepts, limits
 
 
-def collect(token: str, nhnl_days: list[str], leader_history=None) -> dict:
+def closing_limits(token, nhnl_days, days, ohlc):
+    """Warm up until the longest streak at the start of the display window is resolved."""
+    def get(day):
+        rows = query(token, "stk_limit", "ts_code,trade_date,up_limit,down_limit", trade_date=day)
+        require_day(rows, "stk_limit", day, "ts_code")
+        upper = {r["ts_code"]: analytics.opt_float(r["up_limit"]) for r in rows}
+        lower = {r["ts_code"]: analytics.opt_float(r["down_limit"]) for r in rows}
+        if ohlc[day].keys() - upper.keys():
+            raise ValueError(f"{day} 涨跌停价未覆盖当日行情，无法核实连板")
+        return upper, lower
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        bounds = dict(zip(days, pool.map(get, days)))
+    start = nhnl_days.index(days[0])
+    possible = set(ohlc[days[0]])
+    while start:
+        day = nhnl_days[start]
+        possible = {c for c in possible if c in ohlc[day] and ohlc[day][c][3] == bounds[day][0].get(c)}
+        if not possible:
+            break
+        start -= 1
+        day = nhnl_days[start]
+        bounds[day] = get(day)
+    upper = {d: b[0] for d, b in bounds.items()}
+    runs = analytics.closing_boards(nhnl_days[start:], ohlc, upper)
+    return upper, bounds[days[-1]][1], runs
+
+
+def collect(token: str, nhnl_days: list[str], leader_history=None, brief_history=None) -> dict:
     ext_days = nhnl_days[-INDEX_LOOKBACK:]
     days = nhnl_days[-WINDOW:]
     limit_days = nhnl_days[-(WINDOW + 1):]
@@ -751,7 +781,7 @@ def collect(token: str, nhnl_days: list[str], leader_history=None) -> dict:
     print(f"宽基指数已拉取：{', '.join(f'{n}({len(index_series[c])}日)' for c, n in analytics.INDEX_BENCHMARKS)}", flush=True)
 
     # 3. THS limit-up / down / zhaban / sprint pools (21 trading days)
-    limit_fields = "trade_date,ts_code,name,pct_chg,open_num,lu_desc,limit_type,tag,status,limit_amount,turnover_rate"
+    limit_fields = "trade_date,ts_code,name,pct_chg,open_num,lu_desc,limit_type,tag,status,limit_amount,turnover_rate,first_lu_time"
     limit_pools = {
         lt: query_range_chunked(token, "limit_list_ths", limit_fields, limit_days, row_limit=3800, limit_type=lt)
         for lt in LIMIT_TYPES
@@ -1143,6 +1173,8 @@ def collect(token: str, nhnl_days: list[str], leader_history=None) -> dict:
         flush=True,
     )
 
+    upper_limits, lower_limits, runs = closing_limits(token, nhnl_days, limit_days, daily_ohlc_270)
+    limit_pools = analytics.verified_pools(limit_days, limit_pools, runs, stock_basic_map, daily_ohlc_270)
     snapshot = build_snapshot(
         days=days,
         market_by_day=market_by_day,
@@ -1258,16 +1290,6 @@ def collect(token: str, nhnl_days: list[str], leader_history=None) -> dict:
         f"四红首日：{fr['first_day_count']} 只（放量≥1.5x {fr['v15_count']} / P0通过 {fr['p0_pass_count']}）",
         flush=True,
     )
-    # Use the exchange limits for each prior session, with the same latest-day data as the concept scan.
-    def stock_limits(day):
-        try:
-            return day, load_up_limits(token, day)
-        except ValueError as error:
-            print(f"{day} 涨停价暂不可核验：{error}", flush=True)
-            return day, {}
-
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        upper_limits = dict(pool.map(stock_limits, days[-10:]))
     volumes = {day: {code: q["vol"] for code, q in daily_stock_history[day].items()} for day in days[-6:]}
     snapshot["price_signals"] = price_signals.build(nhnl_days, daily_ohlc_270, volumes, upper_limits, stock_basic_map)
     ps = snapshot["price_signals"]
@@ -1275,16 +1297,31 @@ def collect(token: str, nhnl_days: list[str], leader_history=None) -> dict:
           f"长期压力线收盘突破或盘中越线 {len(ps['resistance']['items'])} 只", flush=True)
 
     # Keep these descriptive associations out of candidate construction and style gates.
+    concepts = {}
     def inputs(day):
         rows = index_rows if day == latest_day else query(token, "dc_index", dc_index_fields, trade_date=day)
         require_day(rows, "dc_index", day, "ts_code")
-        return load_leader_inputs(token, day, rows, upper_limits=upper_limits.get(day))
+        result = load_leader_inputs(token, day, rows, upper_limits=upper_limits.get(day))
+        if day == latest_day:
+            concepts.update(result[0])
+        return result
 
     try:
         snapshot["daily_leaders"] = daily_leaders.build(days, daily_stock_history, inputs, leader_history)
         print(f"当日主线已评分 {snapshot['daily_leaders']['ranked_count']} 个概念", flush=True)
     except ValueError as error:
         print(f"当日主线数据不足，保留其他看板模块：{error}", flush=True)
+    brief_quotes = daily_stock_history.copy()
+    for day in nhnl_days[-22:-20]:
+        rows = query(token, "daily", "ts_code,trade_date,close,pct_chg,amount,vol", trade_date=day)
+        require_day(rows, "daily", day, "ts_code")
+        brief_quotes[day] = {r["ts_code"]: r for r in rows}
+    feeds = brief_feeds.fetch(query, token, nhnl_days, index_series)
+    snapshot["closing"] = closing.build(
+        nhnl_days, daily_ohlc_270, brief_quotes, stock_basic_map, upper_limits, lower_limits,
+        runs, limit_pools, moneyflow_dc_latest, concepts, ps, feeds, brief_history)
+    brief_feeds.pressure_volumes(query, token, snapshot["closing"])
+    print(f"每日收盘速读已生成，共 {len(snapshot['closing']['tables'])} 组明细", flush=True)
     return snapshot
 
 
@@ -1347,7 +1384,7 @@ def main() -> None:
         return
     if (current == latest and existing.get("schema_version") == SCHEMA_VERSION and
             "trend_breakout" in existing and "four_red" in existing and "daily_leaders" in existing and
-            "price_signals" in existing and not existing["price_signals"]["steady"]["missing_limit_days"] and
+            "closing" in existing and "price_signals" in existing and not existing["price_signals"]["steady"]["missing_limit_days"] and
             (archive_dir / archive_name).is_file() and publication.complete(OUTPUT.parent, existing)):
         generated = datetime.fromisoformat(existing["generated_at"])
         late_cutoff = datetime.fromisoformat(latest + "T21:13:00+08:00")
@@ -1357,7 +1394,8 @@ def main() -> None:
                 export_excel.export_four_workbooks(existing, args.split_excel_dir)
             print(f"已校验完整发布至 {current}")
             return
-    snapshot = collect(token, nhnl_days, existing.get("daily_leaders", {}).get("history"))
+    snapshot = collect(token, nhnl_days, existing.get("daily_leaders", {}).get("history"),
+                       existing.get("closing", {}).get("archive"))
     if current == latest and "daily_leaders" in existing and "daily_leaders" not in snapshot:
         raise ValueError("主线数据暂缺，保留同日完整快照")
     steady = snapshot["price_signals"]["steady"]

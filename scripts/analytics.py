@@ -439,6 +439,34 @@ def validate_limit_pools(display_days: list[str], pools_by_type: dict[str, list[
         )
 
 
+def closing_boards(days, ohlc, upper):
+    """Consecutive trading sessions ending at the exchange's daily ceiling, including ST."""
+    runs, previous = {}, {}
+    for day in days:
+        limits = upper[day]
+        previous = {code: previous.get(code, 0) + 1 for code, q in ohlc[day].items()
+                    if limits.get(code) and q[3] > 0 and q[3] == limits[code]}
+        runs[day] = previous
+    return runs
+
+
+def verified_pools(days, pools, runs, stocks, ohlc):
+    """Use close-derived membership and heights. Preserve THS event details separately."""
+    source = {(r["trade_date"], r["ts_code"]): r for r in pools["涨停池"]}
+    sealed = []
+    for day in days:
+        for code, height in runs[day].items():
+            row = source.get((day, code), {})
+            q = ohlc[day][code]
+            sealed.append({**row, "ts_code": code, "trade_date": day,
+                           "name": row.get("name") or stocks.get(code, {}).get("name", code),
+                           "pct_chg": q[5] if len(q) > 5 else row.get("pct_chg"),
+                           "streak": height})
+    return {**pools, "涨停池": sealed,
+            "炸板池": [r for r in pools.get("炸板池", [])
+                     if r["ts_code"] not in runs.get(r["trade_date"], {})]}
+
+
 def compute_limit_metrics(
     all_days: list[str],
     pools_by_type: dict[str, list[dict]],
@@ -497,6 +525,12 @@ def compute_limit_metrics(
                     per_day_concept_stocks[td][c].append(name)
 
             tag = str(row.get("tag") or "").strip()
+            if "streak" in row:
+                if row["streak"] == 1:
+                    per_day_first_board[td].add(code)
+                else:
+                    per_day_board_strict[td][code] = row["streak"]
+                continue
             if tag == "首板":
                 per_day_first_board[td].add(code)
                 continue
@@ -523,11 +557,11 @@ def compute_limit_metrics(
         prev_boards = per_day_board_strict[prev_td] if prev_td else {}
         today_cnt = Counter(today_boards.values())
         prev_cnt = Counter(prev_boards.values())
-        prev_first = len(per_day_first_board[prev_td]) if prev_td else 0
+        def promotion(n):
+            base = per_day_first_board[prev_td] if n == 1 else {k for k, h in prev_boards.items() if h == n}
+            return sum(today_boards.get(k) == n + 1 for k in base) / len(base) if base else None
 
-        r12 = (today_cnt.get(2, 0) / prev_first) if prev_first > 0 else None
-        r23 = (today_cnt.get(3, 0) / prev_cnt.get(2, 0)) if prev_cnt.get(2, 0) > 0 else None
-        r34 = (today_cnt.get(4, 0) / prev_cnt.get(3, 0)) if prev_cnt.get(3, 0) > 0 else None
+        r12, r23, r34 = (promotion(n) for n in (1, 2, 3))
 
         lb_count = sum(today_cnt.values())
         lb_height = max(today_cnt.keys()) if today_cnt else 0
@@ -670,7 +704,12 @@ def compute_limit_metrics(
         if not code or code in seen_codes:
             continue
         tag = str(row.get("tag") or "").strip()
-        parsed = parse_lianban_tag(tag)
+        streak = row.get("streak", 0)
+        parsed = (streak, streak) if streak >= 2 else parse_lianban_tag(tag)
+        if streak >= 2:
+            tag = f"{streak}连板" + (f" · {tag}" if tag and tag not in (f"{streak}天{streak}板", f"{streak}连板", "首板") else "")
+        elif streak == 1 and parsed and parsed[0] == parsed[1]:
+            continue
         if not parsed:
             continue
         day_n, board_n = parsed

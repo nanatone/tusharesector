@@ -11,7 +11,7 @@
     }
   </script>
   <style>.market-entry body:not(.board-switcher) { visibility: hidden; }</style>
-  <link rel="stylesheet" href="dashboard.css?v=20261222a">
+  <link rel="stylesheet" href="dashboard.css?v=20261222b">
   <script defer src="freshness.js?v=20261212c"></script>
   <script defer src="watchlist.js?v=20261212c"></script>
   <script defer src="dashboard.js?v=20261222a"></script>
@@ -62,6 +62,7 @@
       <section id="sec-control" class="section" aria-labelledby="control-title">
         <div class="section-heading">
           <h1 id="control-title">盘后总控台</h1>
+          <a class="brief-link" target="_blank" rel="noopener" href="brief.html">收盘速读 ↗</a>
           <div class="period">数据截至 <time id="market-date"></time></div>
         </div>
         <div class="peer-lookup">
@@ -352,7 +353,7 @@
       <section id="sec-emotion" class="section" aria-labelledby="emotion-title">
         <div class="section-heading">
           <h2 id="emotion-title">短线情绪与连板梯队</h2>
-          <div class="period">同花顺涨跌停严口径（剔除 ST）· 双轨龙头跟踪</div>
+          <div class="period">连板按逐日收盘涨停核算（剔除 ST）· 双轨龙头跟踪</div>
         </div>
 
         <div class="emotion-kpis" id="emotion-kpis"></div>
@@ -366,7 +367,7 @@
           <div class="panel">
             <div class="section-heading">
               <div class="subhead">当日连板梯队（2 板及以上）</div>
-              <label class="toggle-check"><input type="checkbox" id="ladder-strict-only"> 仅看严格连板（N天N板）</label>
+              <label class="toggle-check"><input type="checkbox" id="ladder-strict-only"> 仅看严格连板（按收盘涨停）</label>
             </div>
             <div class="table-wrap table-scroll">
               <table aria-label="当日连板梯队">
