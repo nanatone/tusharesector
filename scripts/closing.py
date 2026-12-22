@@ -4,10 +4,11 @@ from math import prod
 from statistics import fmean, median, stdev
 
 try:
-    from scripts import price_signals as ps, daily_leaders
+    from scripts import price_signals as ps, daily_leaders, brief_stats
 except ImportError:
     import price_signals as ps
     import daily_leaders
+    import brief_stats
 
 
 def rnd(value):
@@ -70,7 +71,33 @@ def pullback(days, closes, low, pct, volume5, volume1):
                 drawdown=rnd(100*(c[-2]/c[peak]-1)), gap=rnd(100*gap), volume1=rnd(volume1))
 
 
-def screens(days, ohlc, quotes, stocks, upper, flows):
+def ma_path(days, closes, candles, cross):
+    """One consistent basis for the chart and intraday tests, including ex-right days."""
+    start = max(59, len(closes)-42)
+    lows = [q[2]*price/q[3] for q, price in zip(candles, closes)]
+    line = [fmean(closes[i-59:i+1]) for i in range(start, len(closes))]
+    offset = days.index(cross) - start
+    return dict(dates=days[start:], price=[round(p, 3) for p in closes[start:]],
+                ma=[round(p, 3) for p in line], low=[round(p, 3) for p in lows[start:]],
+                held_low=all(lo >= avg-1e-8 for lo, avg in zip(lows[start+offset:], line[offset:])),
+                prior_held=lows[-2] >= line[-2]-1e-8 if len(line) > 1 else None,
+                today_held=lows[-1] >= line[-1]-1e-8)
+
+
+def tag_stocks(tables, concepts, order):
+    """Keep full dated membership separate from membership of the top five."""
+    by_name = {c["name"]: c["members"] for c in concepts.values()}
+    tags = defaultdict(list)
+    for name in order:
+        for k in by_name.get(name, {}):
+            tags[k].append(name)
+    for key in ("steady", "cross", "bounce", "breakout", "failed", "highs", "volume"):
+        for r in tables.get(key, []):
+            r["related"] = tags[r["ts_code"]]
+
+
+def screens(days, ohlc, quotes, stocks, upper, flows, sina=None):
+    sina = sina or {}
     day = days[-1]
     rows = defaultdict(list)
     totals = dict(cross_sample=0, bounce_sample=0, cross_up=0, cross_vol=0)
@@ -91,20 +118,29 @@ def screens(days, ohlc, quotes, stocks, upper, flows):
         ratio1 = v / prior[-1]["vol"] if prior and prior[-1]["vol"] else None
         r5 = (prod(1+p["pct_chg"]/100 for p in prior[-4:] + [cur])-1)*100 if len(prior)>=4 else None
         item = dict(name=name, ts_code=k, industry=industry, pct=rnd(pct), ret5=rnd(r5),
-                    volume=rnd(ratio), amount=rnd(cur["amount"]/100000), flow=rnd(flows.get(k)))
+                    volume=rnd(ratio), amount=rnd(cur["amount"]/100000), flow=rnd(flows.get(k)), sina=rnd(sina.get(k)))
         rows["stocks"].append(item)
         high = (q[1]/q[4]-1)*100 if q[4] else 0
         retreat = (close/q[1]-1)*100 if q[1] else 0
-        if high >= 5-1e-8 and retreat <= -5+1e-8:
-            rows["reversal"].append(dict(item, high_pct=rnd(high), retreat=rnd(retreat)))
-        if ratio and ratio >= 2 and pct <= -2:
-            rows["selloff"].append(dict(item, high_pct=rnd(high), retreat=rnd(retreat)))
+        reversal = high >= 5-1e-8 and retreat <= -5+1e-8
+        selloff = ratio and ratio >= 2 and pct <= -2
+        if reversal or selloff:
+            risk = "放量冲高回落" if reversal and selloff else "冲高回落" if reversal else "放量下跌"
+            hit = dict(item, high_pct=rnd(high), retreat=rnd(retreat), risk=risk)
+            if reversal:
+                rows["reversal"].append(hit)
+            if selloff:
+                rows["selloff"].append(hit)
+            if reversal and selloff:
+                rows["combined"].append(hit)
         if ps._equity(k, stocks):
             if cur["amount"] >= 100000:
                 if ratio and rnd(ratio) >= 2:
                     rows["volume"].append(item)
                 if pct < 0 and (flows.get(k) or 0) > 0:
                     rows["divergence"].append(item)
+                if pct < 0 and (sina.get(k) or 0) > 0:
+                    rows["divergence_sina"].append(item)
             if (len(prior) == 5 and fmean(r["amount"] for r in prior) >= 50000
                     and upper[day].get(k) and close < upper[day][k]):
                 prices = path(days[-20:], quotes, k)
@@ -123,11 +159,12 @@ def screens(days, ohlc, quotes, stocks, upper, flows):
         if closes[-2] <= old+1e-8 and close > ma+1e-8:
             totals["cross_up"] += pct > 0
             totals["cross_vol"] += (ratio or 0) >= 1.5
-            rows["cross"].append(level)
+            rows["cross"].append(dict(level, plot=ma_path(days[-len(closes):], closes, hist[-len(closes):], day)))
         if full:
             bounce = pullback(days[-101:], closes, q[2], pct, ratio, ratio1)
             if bounce:
-                rows["bounce"].append(dict(level, **bounce))
+                rows["bounce"].append(dict(level, **bounce,
+                    plot=ma_path(days[-101:], closes, hist, bounce["cross_date"])))
     groups = []
     for name, codes in industries.items():
         if name == "未分类":
@@ -135,16 +172,22 @@ def screens(days, ohlc, quotes, stocks, upper, flows):
         pairs = [amounts[k] for k in codes if k in amounts]
         multiple = sum(v for v, b in pairs)/sum(b for v, b in pairs) if pairs else None
         groups.append(dict(name=name, size=len(codes), volume=rnd(multiple),
-                           pct=rnd(fmean(quotes[day][k]["pct_chg"] for k in codes)), flow=net_flow(codes, flows)))
+                           pct=rnd(fmean(quotes[day][k]["pct_chg"] for k in codes)), flow=net_flow(codes, flows),
+                           sina=net_flow(codes, sina)))
     rows["industry_volume"] = groups
     for group, total in (("stock", rows.pop("stocks")), ("industry", groups)):
         for label, sign in (("in", 1), ("out", -1)):
             rows[group+"_"+label] = [r for r in total if (r["flow"] or 0)*sign > 0]
+            rows[group+"_"+label+"_sina"] = sorted(
+                (r for r in total if (r["sina"] or 0)*sign > 0),
+                key=lambda r: (-sign*r["sina"], r.get("ts_code", r["name"])))
     for key, field in dict(cross="volume", bounce="volume", highs="ret5", reversal="retreat",
+                           combined="retreat", divergence_sina="sina",
                            selloff="volume", divergence="flow", volume="volume", industry_volume="volume",
                            stock_in="flow", stock_out="flow", industry_in="flow", industry_out="flow").items():
-        sign = 1 if key in ("reversal", "industry_out", "stock_out") else -1
+        sign = 1 if key in ("reversal", "combined", "industry_out", "stock_out") else -1
         rows[key].sort(key=lambda r: (r[field] is None, sign*(r[field] or 0), r.get("ts_code", r["name"])))
+    totals["sina"] = sum(k in sina for k in quotes[day])
     totals["flows"] = sum(k in flows and flows[k] is not None for k in quotes[day])
     return rows, totals
 
@@ -180,7 +223,7 @@ def factors(days, prices, stocks, basics):
                                b=rnd(right), diff=rnd(left-right)))
     return result
 
-def sectors(days, quotes, concepts, upper, flows):
+def sectors(days, quotes, concepts, upper, flows, sina=None):
     if not concepts:
         return {}, {}
     day = days[-1]
@@ -201,7 +244,8 @@ def sectors(days, quotes, concepts, upper, flows):
         rows.append(dict(name=r["name"], code=r["code"], size=len(codes), pct=pct[-1], prev=pct[-2],
                          score=rnd(r["score"]), breadth=rnd(r["up_pct"]), ret5=rnd(r["return5"]),
                          volume=rnd(r["volume_ratio"]), boards=r["limit_count"], flow=net_flow(codes, flows),
-                         leaders="、".join(names[k] for k in members[:3]),
+                         sina=net_flow(codes, sina or {}), amount=rnd(sum(quotes[day][k]["amount"] for k in codes)/100000),
+                         busiest=names[members[0]], leaders="、".join(names[k] for k in members[:3]),
                          leader=names[max(codes, key=lambda k: quotes[day][k]["pct_chg"])],
                          excess=list(map(rnd, excess)), wins=sum(v > 0 for v in excess)))
     for key in ("prev", "pct"):
@@ -216,8 +260,13 @@ def sectors(days, quotes, concepts, upper, flows):
     strong = [r for r in rows if r["pct"] > 0 and r["breadth"] >= 50]
     ordered = sorted(rows, key=lambda r: -r["pct"])
     rotation = sorted(ordered, key=lambda r: (-r["wins"], -r["excess"][-1]))
+    persistent = sorted((r for r in rotation if r["state"] == "持续强势"),
+                        key=lambda r: -r["excess"][-1])
+    rising = sorted((r for r in rotation if r["state"] == "新转强" and r["shift"] > 0 and r["wins"] >= 3),
+                    key=lambda r: (-r["shift"], -r["excess"][-1]))
     top = {r["name"]: ranked[r["code"]]["stocks"] for r in strong[:5]}
-    return dict(topics=strong, strongest=ordered, weakest=ordered[::-1], rotation=rotation), top
+    return dict(topics=strong, strongest=ordered, weakest=ordered[::-1], rotation=rotation,
+                focus_rotation=persistent[:2]+rising[:4], rising=rising), top
 
 
 def market_return(horizon, ohlc):
@@ -281,7 +330,7 @@ def reviews(days, ohlc, volumes, upper, stocks, runs, ps_today, top, history):
     return archive, review, sorted(rotation, key=lambda r: r["date"], reverse=True)
 
 
-def ladder(days, ohlc, quotes, stocks, runs, upper, lower, pools, flows):
+def ladder(days, ohlc, quotes, stocks, runs, upper, lower, pools, flows, *, sina=None, east=None, lower_history=None):
     day, prev = days[-1], days[-2]
     market = ohlc[day]
     seals = runs[day]
@@ -289,10 +338,17 @@ def ladder(days, ohlc, quotes, stocks, runs, upper, lower, pools, flows):
     def row(k):
         st = stocks.get(k, {})
         r = events.get(k, {})
+        source = (east or {}).get(k, {})
+        ths_first = (r.get("first_lu_time") or "")[-8:-3]
+        vols = [quotes[d][k]["vol"] for d in days[-6:-1] if k in quotes[d]]
+        base = fmean(vols) if len(vols) == 5 else None
         return dict(ts_code=k, name=st.get("name") or k, industry=st.get("industry"),
                     pct=rnd(quotes[day][k]["pct_chg"]), boards=seals.get(k, 0),
-                    first=(r.get("first_lu_time") or "")[-8:-3], opens=r.get("open_num"),
-                    previous=runs[prev].get(k, 0), flow=rnd(flows.get(k)))
+                    first=source.get("first") or ths_first, opens=source.get("opens", r.get("open_num")),
+                    east_opens=source.get("opens"), ths_opens=r.get("open_num"), ths_first=ths_first,
+                    amount=rnd(quotes[day][k]["amount"]/100000),
+                    volume=rnd(quotes[day][k]["vol"]/base) if base else None,
+                    previous=runs[prev].get(k, 0), flow=rnd(flows.get(k)), sina=rnd((sina or {}).get(k)))
     ups = sorted((row(k) for k in seals), key=lambda r: (-r["boards"], r["first"] or "99", r["ts_code"]))
     broken, downs = [], []
     for k, q in market.items():
@@ -305,27 +361,41 @@ def ladder(days, ohlc, quotes, stocks, runs, upper, lower, pools, flows):
     for h in (1, 2, 3):
         group = [r for r in yesterday if r["previous"] == h]
         promotions.append([sum(r["boards"] == h+1 for r in group), len(group)])
-    score = round(65*sum(q[3] > q[4] for q in market.values())/len(market) +
-                  35*(len(ups)+5)/(len(ups)+len(downs)+10))
+    def score_for(d):
+        floor = lower if d == day else (lower_history or {}).get(d)
+        if not floor or d not in runs:
+            return None
+        board = ohlc[d]
+        n = len(runs[d])
+        n_down = sum(q[3] == floor.get(k) for k, q in board.items())
+        return round(65*sum(q[3] > q[4] for q in board.values())/len(board) +
+                     35*(n+5)/(n+n_down+10))
+    trend = [dict(date=d, score=score_for(d)) for d in days[-20:]]
+    score, before = trend[-1]["score"], trend[-2]["score"]
+    promoted = sum(r["boards"] > 1 for r in yesterday)
     stats = dict(score=score, first=sum(r["boards"] == 1 for r in ups), height=max(seals.values(), default=0),
                  sentiment=["低迷", "偏冷", "分化", "偏暖", "活跃"][sum(score >= t for t in (25, 42, 58, 75))],
                  seal_rate=rnd(100*len(ups)/(len(ups)+len(broken))) if ups or broken else None,
-                 promotions=promotions)
+                 promotions=promotions, trend=trend, change=score-before if before is not None else None,
+                 promoted=promoted, eligible=len(yesterday),
+                 promotion=rnd(100*promoted/len(yesterday)) if yesterday else None)
     return dict(sealed=ups, broken=sorted(broken, key=lambda r: -r["pct"]),
                 down=sorted(downs, key=lambda r: r["pct"]),
                 previous=sorted(yesterday, key=lambda r: (-r["previous"], -r["pct"]))), stats
 
 
-def build(days, ohlc, quotes, stocks, upper, lower, runs, pools, money, concepts, signals, feeds, history):
+def build(days, ohlc, quotes, stocks, upper, lower, runs, pools, money, concepts, signals, feeds, history, *,
+          sina=None, east=None, lower_history=None):
     day = days[-1]
     flows = {k: v["net_amount"]/10000 for k, v in money.items() if v.get("net_amount") is not None}
-    tables, counts = screens(days, ohlc, quotes, stocks, upper, flows)
-    sector_rows, top = sectors(days, quotes, concepts, upper, flows)
+    tables, counts = screens(days, ohlc, quotes, stocks, upper, flows, sina)
+    sector_rows, top = sectors(days, quotes, concepts, upper, flows, sina)
     tables.update(sector_rows)
-    event_rows, sentiment = ladder(days, ohlc, quotes, stocks, runs, upper, lower, pools, flows)
+    event_rows, sentiment = ladder(days, ohlc, quotes, stocks, runs, upper, lower, pools, flows,
+                                   sina=sina, east=east, lower_history=lower_history)
     tables.update(event_rows)
     all_codes = [k for codes in top.values() for k in codes]
-    counts.update(unique=len(set(all_codes)), appearances=len(all_codes), limit_unique=len(set(all_codes) & runs[day].keys()),
+    counts.update(themes=len(concepts), ranked=len(tables.get("strongest", [])), unique=len(set(all_codes)), appearances=len(all_codes), limit_unique=len(set(all_codes) & runs[day].keys()),
                   limit_appearances=sum(k in runs[day] for k in all_codes))
     volumes = {d: {k: q["vol"] for k, q in quotes[d].items()} for d in days[-11:]}
     archive, review, rotation = reviews(days, ohlc, volumes, upper, stocks, runs, signals, top, history)
@@ -353,14 +423,17 @@ def build(days, ohlc, quotes, stocks, upper, lower, runs, pools, money, concepts
     for item in full["items"]:
         k = item["ts_code"]
         group = tables["breakout" if item["status"] == "close" else "failed"]
-        row = dict(item, theme="、".join(tags[k]))
+        row = dict(item, pct=item["pct_today"], theme="、".join(tags[k]))
         if len(group) < 50:
             row["line"] = [rnd(p) for p in ps._adjusted_path([ohlc[d][k] for d in dates])[0]]
             row["vols"] = [round(quotes[d][k]["vol"]) for d in days[-20:]]
         group.append(row)
+    order = [r["name"] for r in sorted(tables.get("strongest", []), key=lambda r: -r["score"])]
+    order.extend(sorted({v["name"] for v in concepts.values()} - set(order)))
+    tag_stocks(tables, concepts, order)
     factors_today = factors(days, quotes, stocks, feeds.pop("basics", {}))
     return dict(date=day, dates=dates, stats=counts, sentiment=sentiment, today=breadth(days, quotes),
                 prior=breadth(days[:-1], quotes), factors=factors_today, feeds=feeds,
                 review=review, followups=rotation, archive=archive,
-                tables={k: dict(count=len(v), rows=v if k in ("sealed", "broken", "down", "previous")
+                tables={k: dict(count=len(v), rows=v if k in ("sealed", "broken", "down", "previous", "cross", "bounce")
                                 else v[:50]) for k, v in tables.items()})

@@ -101,3 +101,27 @@ body:has(dialog[open]){overflow:hidden}
 }
 @media(max-width:352px){.brand{font-size:18px}.head time{font-size:12px}.head{gap:5px}.return{padding-left:5px}}
 @media print{header,main{padding:0;margin:0;max-width:none}header{position:static}body{background:white}nav,button,select,.return{display:none}section,tr{break-inside:avoid}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}.wrap{overflow:visible}table{font-size:11px}td,th{padding:4px 3px}}
+
+.jump{color:var(--blue);font:inherit;font-weight:600;cursor:pointer;border:0;background:transparent;padding:0;text-decoration:underline;text-decoration-color:#afc5df;text-underline-offset:3px}
+.kicker .jump{float:right;letter-spacing:0}
+.tag{display:inline-block;max-width:118px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;vertical-align:middle}
+#mood small{display:inline}
+.study-bar,.tag-set{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:12px 0}
+.study-bar [aria-pressed=true]{background:var(--blue);border-color:var(--blue);color:white}
+.study-bar input{font-size:13px;min-width:100px;flex:1}
+#study-count,.plot-key{font-size:13px;font-weight:600;color:var(--blue);margin:12px 0 6px}
+#study-table{max-height:50dvh;overflow:auto;border-bottom:1px solid var(--hair)}
+#study-table th{position:sticky;top:0;z-index:1}
+#study-table th:first-child{z-index:2}
+.thin,.tag-set span{display:inline-block;padding:0 6px;border-radius:3px;color:var(--gold);background:#fff4e1}
+.tag-set span{background:var(--pale);color:var(--blue);padding:5px 12px}
+.study-plot{display:block;width:100%;font-size:14px;fill:#2c4f78}
+#insight{max-width:min(1050px,96vw)}
+#insight>.dialog-head{position:sticky;top:0;background:white;z-index:4;padding-block:4px}
+#insight-title{flex:1;min-width:160px}
+@media(max-width:640px){
+  .study-bar{gap:5px}.study-bar>*{padding:4px 6px}.study-bar input{flex-basis:125px}
+  #study-table{font-size:13px;max-height:42dvh}#study-table td:first-child{white-space:normal;min-width:90px;max-width:110px}
+  .study-plot{font-size:20px}
+  .kicker .jump{font-size:11px}
+}

@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#102e56">
   <title>每日收盘速读 · 沪深北 A 股</title>
-  <link rel="stylesheet" href="brief.css">
+  <link rel="stylesheet" href="brief.css?v=20261222">
   <script defer src="freshness.js"></script>
-  <script defer src="brief.js"></script>
+  <script defer src="brief.js?v=20261222"></script>
 </head>
 <body>
   <header>
@@ -25,6 +25,10 @@
     <div class="tools"><input type="search" id="find" placeholder="搜索名称、代码或行业" aria-label="搜索当前名单"><span id="found" aria-live="polite"></span></div>
     <div id="detail"></div>
     <div id="paging"></div>
+  </dialog>
+  <dialog id="insight" aria-labelledby="insight-title">
+    <div class="dialog-head"><h2 id="insight-title"></h2><button type="button" id="dismiss" aria-label="关闭图表或历史统计">关闭 ×</button></div>
+    <div id="insight-body"></div>
   </dialog>
 </body>
 </html>
