@@ -2195,7 +2195,7 @@ const priceScanModes = {
     title: "长期压力突破",
     columns: ["股票 / 行业", "压力位 / 收盘", "日内最高 / 量倍数", "独立试压"],
     options: [["close", "收盘确认突破"], ["intraday", "盘中越线，收盘未站上"]],
-    method: "用过去90个交易日的前复权高点寻找压力位。波峰严格高于前后各两日，保留距最高波峰3%以内的高点。两次试压至少间隔5日，其间至少回落3%。首末相隔至少20日，首次试压以来收盘未站上这些高点的均价。量倍数为当日成交量除以前5日均量。",
+    method: "剔除 ST 和退市整理股，要求连续 91 个交易日有行情。用此前 90 日前复权高点找出严格高于前后各两日、距最高波峰 3% 以内的波峰。至少 3 次独立试压，相邻试压间隔至少 5 日，期间收盘较两峰中较低者回落至少 3%，首末试压间隔至少 20 日。压力位取各次试压高点的均价，首次试压至昨日的收盘价均须在压力位或以下。今日收盘高于压力位才计为确认突破。量倍数为当日成交量除以前 5 日均量。",
   },
 };
 
@@ -2224,7 +2224,7 @@ function renderPriceScan() {
     return [r.name, r.ts_code, r.industry, leaderNote(r.ts_code)].join(" ").toLowerCase().includes(q);
   });
   byId("price-scan-date").textContent = snapshot.trade_date +
-    (isSteady ? "" : " · " + fmtInt.format(scan.scanned) + " 只满足日线条件");
+    (isSteady ? "" : " · " + fmtInt.format(scan.scanned) + " 只非 ST 股票参与扫描");
   byId("price-scan-count").textContent = fmtInt.format(rows.length) + " 只";
   const coverage = byId("price-scan-coverage");
   const missingDays = isSteady ? scan.missing_limit_days.length : 0;

@@ -204,9 +204,11 @@ h3 { font-size: .98rem; }
 .price-scan-trials summary { cursor: pointer; color: var(--teal); }
 .price-scan-trials .cell-sub { white-space: nowrap; }
 @media (max-width: 640px) {
-  #price-scan-dialog { padding: 12px; }
+  #price-scan-dialog { width: calc(100vw - 16px); max-width: none; padding: 12px 10px; }
   #price-scan-dialog table.compact-table :is(th,td) { font-size: .72rem; padding-inline: 3px; }
+  #price-scan-dialog th { white-space: normal; word-break: keep-all; }
   #price-scan-dialog td .cell-sub { font-size: .66rem; }
+  #price-scan-dialog[data-mode="steady"] td:not(:first-child) strong { display: block; }
   #price-scan-search { width: min(158px, 100%); }
 }
 
