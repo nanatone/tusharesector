@@ -29,36 +29,154 @@
   const pc=(key,label,optional)=>val(key,label,x=>signed(x),optional);
   const num=(key,label,optional)=>val(key,label,x=>fmt(x),optional);
   const name=["名称",r=>esc(r.name)+(r.ts_code?'<small>'+esc(r.ts_code.slice(0,6))+'</small>':"")];
+  const sina=val("sina","新浪·亿",x=>signed(x,""));
   const industry=val("industry","行业",esc,true), pct=pc("pct","今日"), ret5=pc("ret5","近5日",true);
-  const vol=val("volume","量倍数",multiple), flow=val("flow","净额·亿",x=>signed(x,"")), amt=num("amount","成交·亿",true);
+  const vol=val("volume","量倍数",multiple), flow=val("flow","东财·亿",x=>signed(x,"")), amt=num("amount","成交·亿",true);
+  const insight=$("insight");
+  $("dismiss").onclick=()=>insight.close();
+  function openInsight(title,html){
+    $("insight-title").textContent=title;
+    $("insight-body").innerHTML=html;
+    if(!insight.open) insight.showModal();
+    insight.scrollTop=0;
+    $("dismiss").focus();
+  }
+  const rate=(n,d)=>d?100*n/d:null;
+  const studyLink=(text,tab,term="")=>b.history?'<button class="jump" data-study="'+tab+'" data-term="'+esc(term)+'">'+text+'</button>':"";
+  const oneDay=["一日游率",r=>{
+    const z=b.history?.boards[r.code];
+    return z?.obs?studyLink(percent(rate(z.down,z.obs))+(z.obs<10?"*":""),"boards",r.name):"—";
+  }];
+  const related=["关联题材",r=>r.related?.length?'<button class="jump tag" data-tags="'+esc(r.ts_code)+'">'+esc(r.related[0])+
+    (r.related.length>1?" +"+(r.related.length-1):"")+'</button>':"—",true];
+  const chartName=["名称 · 图",r=>r.plot?'<button class="jump" data-plot="'+esc(r.ts_code)+'">'+esc(r.name)+'</button><small>'+esc(r.ts_code.slice(0,6))+'</small>':name[1](r)];
+  const metric=(m,h)=>{
+    const v=m[h]||{}, n=v.n||0;
+    return {n,win:rate(v.wins,n),odds:v.wins&&v.losses?(v.profit/v.wins)/(v.loss/v.losses):null,
+      mean:n?(v.profit-v.loss)/n:null,pending:m.total-(v.due||0),excluded:(v.due||0)-n};
+  };
+  function study(tab,term=""){
+    const data=b.history,board=tab==="boards";
+    const date=d=>d.slice(0,4)+"-"+d.slice(4,6)+"-"+d.slice(6);
+    const hintLine=board?"板块等权涨幅 ≥2%，跑赢市场 ≥1 个百分点，上涨占比 ≥60%。按当日成分固定跟踪，至少 5 股且覆盖 ≥80%。一日游率为首次转强后次日等权收跌次数 ÷ 次日可比次数。":
+      "同股同模型连续出现只计首日。价跌净流入与净额排名采用东方财富。风险观察组也按做多计算。";
+    const options=board?'<option value="flash">一日游率从高到低</option>':"";
+    openInsight("历史胜率、赔率与一日游率",div("study-bar",
+      '<button data-study="models" aria-pressed="'+!board+'">选股模型</button><button data-study="boards" aria-pressed="'+board+'">题材板块</button>'+
+      '<select id="horizon" aria-label="退出日">'+[2,3,5].map(h=>'<option value="'+h+'">T+'+h+' 收盘</option>').join("")+'</select>'+
+      '<select id="sort-by" aria-label="排序">'+options+'<option value="mean">平均收益从高到低</option><option value="win">胜率从高到低</option><option value="odds">赔率从高到低</option><option value="n">样本从多到少</option></select>'+
+      '<select id="min-n" aria-label="最少可比样本"><option value="-1">优先 ≥10 次</option><option value="0">全部样本</option>'+[5,10,30,100].map(n=>'<option value="'+n+'">至少 '+n+' 次</option>').join("")+'</select>'+
+      '<input id="study-find" type="search" placeholder="搜索'+(board?"题材或代码":"选股模型")+'" aria-label="搜索历史统计">')+
+      div("note",date(data.start)+" 至 "+date(data.asof)+" · 全市场 · "+hintLine)+
+      '<div id="study-count" aria-live="polite"></div><div id="study-table"></div>'+
+      note("T 日收盘确认，T+1 开盘起算。开盘涨停、缺有效报价或涨停价无法核实的样本剔除。胜率为正收益占可比样本的比例，赔率为平均盈利 ÷ 平均亏损绝对值，缺一侧时留空。浅色标记样本少于 10 次。未扣费和滑点。")+
+      (board?note("板块收益对符合开盘条件的成分等权，参与比例不足 80% 或持有期行情不齐则剔除。次日收跌与持有收益分别计算，样本数可能不同。"):""));
+    $("study-find").value=term;
+    const entries=Object.entries(data[tab]);
+    function render(){
+      const h=$("horizon").value, sort=$("sort-by").value, q=$("study-find").value.trim().toLowerCase(), min=+$("min-n").value;
+      const sampleCount=r=>sort==="flash"?r.obs:r.n;
+      const list=entries.map(([key,r])=>({name:r.name||key,key,...r,...metric(r,h),flash:rate(r.down,r.obs)}))
+        .filter(r=>(r.name+" "+r.key).toLowerCase().includes(q) && sampleCount(r)>=min)
+        .sort((x,y)=>(min<0?Number(sampleCount(x)<10)-Number(sampleCount(y)<10):0)||(y[sort]??-Infinity)-(x[sort]??-Infinity)||y.n-x.n||x.name.localeCompare(y.name,"zh"));
+      const sample=n=>n<10?'<span class="thin">'+n+'</span>':n;
+      const columns=[name, val("total","触发"),...(board?[["次日跌 / 可比",r=>r.down+" / "+sample(r.obs)],val("flash","一日游率",percent)]:[]),
+        val("n","可比",sample),val("win","胜率",percent),val("odds","赔率",multiple),pc("mean","平均收益"),
+        val("pending","未到期"),val("excluded","已剔除")];
+      const total=field=>list.reduce((s,r)=>s+(r[field]||0),0);
+      $("study-count").textContent=list.length+" / "+entries.length+(board?" 个题材":" 组模型")+"　T+"+h+" 可比 "+fmt(total("n"),0)+" 次"+
+        (board?"　次日收跌 "+fmt(total("down"),0)+" / "+fmt(total("obs"),0)+"　"+percent(rate(total("down"),total("obs"))):"");
+      $("study-table").innerHTML=table(columns,list,false,true);
+      $("study-table").scrollTop=0;
+    }
+    for(const id of ["horizon","study-find","sort-by","min-n"]) $(id).oninput=render;
+    render();
+  }
+  function historyPlot(dates,lines,markers=[]){
+    const all=lines.flatMap(l=>l[1]), low=Math.min(...all), high=Math.max(...all), span=high-low||1;
+    const x=i=>52+692*i/Math.max(1,dates.length-1), y=v=>28+(high-v)/span*190;
+    let svg='<svg class="study-plot" role="img" aria-label="'+esc(lines.map(l=>l[0]).join("、"))+'" viewBox="0 0 800 255">';
+    for(let i=0;i<=4;i++){
+      const v=high-span*i/4;
+      svg+='<path stroke="#dbe3ef" d="M52 '+y(v)+'H744"/><text x="45" y="'+(y(v)+5)+'" text-anchor="end">'+fmt(v,lines.length===1?0:2)+'</text>';
+    }
+    for(const i of new Set([0,Math.floor(dates.length/2),dates.length-1])){
+      svg+='<text x="'+x(i)+'" y="242" text-anchor="middle">'+md(dates[i])+'</text>';
+    }
+    for(const [label,values,color] of lines){
+      svg+='<polyline fill="none" stroke="'+color+'" stroke-width="2.6" points="'+values.map((v,i)=>x(i)+","+y(v)).join(" ")+'"/>';
+    }
+    for(const [d,label] of markers){
+      const i=dates.indexOf(d);
+      if(i<0) continue;
+      const cy=y(lines[0][1][i]);
+      svg+='<path stroke="#56718b" stroke-dasharray="3 4" d="M'+x(i)+' 25V220"/><circle r="4.5" fill="#143d72" cx="'+x(i)+'" cy="'+cy+'"/>'+
+        '<text x="'+x(i)+'" y="'+(cy-11)+'" text-anchor="middle">'+esc(label)+'</text>';
+    }
+    return div("plot-key",lines.map(([label,,color])=>'<b style="color:'+color+'">━ '+label+'</b>').join("　"))+svg+'</svg>';
+  }
+  function plotStock(r){
+    const p=r.plot, check=v=>v==null?"待核实":v?"守住":"盘中跌破";
+    const lines=[["收盘",p.price,"#184d8e"],["MA60",p.ma,"#b56310"],["最低",p.low,"#759ab0"]];
+    const signals=r.cross_date?[[r.cross_date,"上穿"],[r.peak_date,"高点"],[b.date,"再起"]]:[[b.date,"上穿"]];
+    const dates=p.dates.map((date,i)=>({date,price:p.price[i],low:p.low[i],ma:p.ma[i]})).reverse();
+    openInsight(r.name+" · "+r.ts_code+"　60 日均线",historyPlot(p.dates,lines,signals)+
+      div("blurb",signals.map(([date,label])=>md(date)+" "+label).join("　")+"　收盘 "+fmt(r.close)+"，均线 "+fmt(r.ma,3)+"，量倍数 "+multiple(r.volume))+
+      note("昨日至今日的最低价与各自均线比较，昨日"+check(p.prior_held)+"，今日"+check(p.today_held)+"。"+
+        (r.cross_date?"上穿以来"+(p.held_low?"盘中也未跌破。":"曾出现盘中跌破，回踩信号按收盘守线判定。"):"")+"历史价格复权至报告日。")+
+      note("关联题材　"+esc(r.related?.join("、")||"当日无匹配"))+
+      hint("展开逐日价格",table([val("date","日期",md),num("price","收盘"),num("low","最低"),val("ma","MA60",x=>fmt(x,3))],dates)));
+  }
+  document.addEventListener("click",event=>{
+    const btn=event.target.closest("[data-study],[data-tags],[data-plot],#mood");
+    if(!btn) return;
+    if(btn.dataset.study) return study(btn.dataset.study,btn.dataset.term);
+    if(btn.id==="mood"){
+      const items=b.sentiment.trend.filter(r=>Number.isFinite(r.score));
+      return openInsight("近 "+items.length+" 个交易日 · 市场情绪",
+        historyPlot(items.map(r=>r.date),[["情绪分",items.map(r=>r.score),"#184d8e"]],[[b.date,String(b.sentiment.score)]])+
+        note("上涨占比占 65%，平滑后的涨停与跌停家数比重占 35%。情绪分与看板风控评分分开计算。")+
+        table([val("date","交易日",md),val("score","当日情绪分"),val("diff","变化",x=>signed(x," 分",0))],
+          items.map((r,i)=>({...r,diff:i?r.score-items[i-1].score:null})).reverse()));
+    }
+    const id=btn.dataset.plot||btn.dataset.tags;
+    const r=["cross","bounce","steady","breakout","failed","volume","highs"].flatMap(rows).find(r=>r.ts_code===id);
+    if(!r) return;
+    if(btn.dataset.plot) return plotStock(r);
+    openInsight(r.name+" · 当日关联题材",note("按当日概念综合得分排序。关联表示属于该题材，只有当日综合前五计入命中主线。")+
+      div("tag-set",r.related.map(label=>"<span>"+esc(label)+"</span>").join("")));
+  });
   const theme=["主线 / 行业",r=>esc(r.theme || r.industry),true];
-  const steadyCols=[name,theme,["上涨天数",r=>r.up_days+"/"+r.days],pc("pct","今日",true),pc("return_pct","累计"),
+  const steadyCols=[name,theme,related,["上涨天数",r=>r.up_days+"/"+r.days],pc("pct","今日",true),pc("return_pct","累计"),
     pc("drawdown_pct","回撤",true),val("excess_pct","超额·点",x=>signed(x,"")),["走势",r=>spark(r.spark,"#bb3c31"),true]];
-  const pressureCols=[name,theme,pc("pct","今日",true),["试压",r=>r.trials.length+"次",true],num("level","压力位"),
+  const pressureCols=[name,theme,related,pc("pct","今日",true),["试压",r=>r.trials.length+"次",true],num("level","压力位"),
     num("high","最高",true),num("close","收盘"),pc("distance_pct","距线"),val("volume_ratio","量倍数",multiple,true)];
-  const capital=[name,industry,pct,flow,vol,amt], sector=[name,pct,vol,flow,val("size","家数",esc,true)];
-  const riskCols=[name,industry,pc("high_pct","最高涨幅"),pct,pc("retreat","高点回落"),vol,flow];
+  const capital=[name,industry,pct,flow,sina,vol,amt,["方向",r=>r.sina*r.flow<0?"分歧":r.sina*r.flow>0?"一致":"—"]], sector=[name,pct,vol,flow,sina,val("size","家数",esc,true)];
+  const riskCols=[name,industry,pc("high_pct","最高涨幅"),pct,pc("retreat","高点回落"),vol,flow,sina,val("risk","风险类型",esc,true)];
   const specs={
-    topics:["主线综合排名",[name,num("score","得分"),val("size","成分",esc,true),pct,val("boards","涨停"),val("leaders","成交额前三",esc,true),ret5,vol]],
-    strongest:["涨幅领先的概念",[name,pct,ret5,val("breadth","上涨占比",percent),val("boards","涨停",esc,true),vol,flow,val("leader","领涨股",esc,true)]],
-    weakest:["涨幅靠后的概念",[name,pct,val("breadth","上涨占比",percent),flow,vol,ret5]],
+    topics:["主线综合排名",[name,num("score","得分"),val("size","成分",esc,true),pct,val("boards","涨停"),val("leaders","成交额前三",esc,true),ret5,vol,oneDay]],
+    strongest:["涨幅领先的概念",[name,pct,ret5,val("breadth","上涨占比",percent),val("boards","涨停",esc,true),vol,flow,sina,val("leader","领涨股",esc,true),oneDay]],
+    weakest:["涨幅靠后的概念",[name,pct,val("breadth","上涨占比",percent),flow,sina,vol,ret5,amt,val("busiest","成交最大",esc,true),oneDay]],
     steady:["持续上涨未涨停",steadyCols],aligned:["稳涨且命中主线",steadyCols],streak:["至少连续 5 日收涨",steadyCols],
-    highs:["未封板创 20 日收盘新高",[name,pct,pc("ret5","近5日"),industry,vol]],
-    divergence:["股价下跌、资金净流入",capital],
-    cross:["收盘上穿 60 日均线",[name,industry,pct,num("yesterday","昨收",true),val("prev_ma","昨日均线",x=>fmt(x,3),true),
+    highs:["未封板创 20 日收盘新高",[name,pct,pc("ret5","近5日"),industry,related,vol]],
+    divergence:["价跌净流入 · 东财",capital],divergence_sina:["价跌净流入 · 新浪",capital],
+    cross:["收盘上穿 60 日均线",[chartName,related,pct,num("yesterday","昨收",true),val("prev_ma","昨日均线",x=>fmt(x,3),true),
       num("close","收盘"),val("ma","均线",x=>fmt(x,3)),pc("distance","距线",true),vol]],
-    bounce:["回踩 60 日均线后放量再起",[name,val("cross_date","上穿日",md),pc("lift","拉升",true),pc("drawdown","回撤",true),
+    bounce:["回踩 60 日均线后放量再起",[chartName,related,val("cross_date","上穿日",md),pc("lift","拉升",true),pc("drawdown","回撤",true),
       pc("gap","昨距线"),pct,val("volume1","较昨量",multiple,true),vol]],
     breakout:["收盘确认突破",pressureCols], failed:["盘中越线，收盘未站上",pressureCols],
-    volume:["快速放量个股",[name,industry,vol,pct,ret5,amt,flow]],
-    industry_volume:["行业放量",[name,vol,pct,flow,val("size","家数",esc,true)]],
+    volume:["快速放量个股",[name,industry,related,vol,pct,ret5,amt,flow,sina]],
+    industry_volume:["行业放量",[name,vol,pct,flow,sina,val("size","家数",esc,true)]],
     stock_in:["个股净流入",capital],stock_out:["个股净流出",capital],
     industry_in:["行业净流入",sector],industry_out:["行业净流出",sector],
-    reversal:["冲高回落",riskCols],selloff:["放量下跌",riskCols],
-    sealed:["涨停梯队",[name,industry,val("boards","连板"),val("first","首封",x=>esc(x||"—")),val("opens","开板"),pct,flow]],
-    broken:["触及涨停后未封住",[name,industry,pct,val("previous","昨日板数"),flow]],
-    down:["收盘跌停",[name,industry,pct,val("previous","昨日板数"),flow]],
-    previous:["昨日涨停股今日表现",[name,industry,val("previous","昨日板数"),val("boards","今日板数"),pct,flow]]
+    stock_in_sina:["个股净流入 · 新浪",capital],stock_out_sina:["个股净流出 · 新浪",capital],
+    industry_in_sina:["行业净流入 · 新浪",sector],industry_out_sina:["行业净流出 · 新浪",sector],
+    combined:["放量冲高回落",riskCols],reversal:["冲高回落",riskCols],selloff:["放量下跌",riskCols],
+    sealed:["涨停梯队",[name,industry,val("boards","连板"),val("first","首封",x=>esc(x||"—")),["开板",r=>esc(r.opens)+(r.opens!=null?"<small>"+(r.east_opens!=null?"东财":"同花顺")+"</small>":"")],pct,flow,sina,
+      val("ths_opens","同花顺开板",esc,true)]],
+    broken:["触及涨停后未封住",[name,industry,pct,val("previous","昨日板数"),vol,amt,flow,sina]],
+    down:["收盘跌停",[name,industry,pct,val("previous","昨日板数"),flow,sina]],
+    previous:["昨日涨停股今日表现",[name,industry,val("previous","昨日板数"),val("boards","今日板数"),pct,flow,sina]]
   };
   function table(cols,items,compact=false,full=false){
     if (!items.length) return note("本期无符合条件的记录。");
@@ -76,12 +194,13 @@
   function block(key,n=5,title,preview){
     const [label,cols]=specs[key], list=rows(key);
     const suffix=count(key)>50 && list.length>50?"查看全部 "+count(key):null;
-    return section(title||label, t[key]?table(preview||cols,list.slice(0,n),true):note("当日数据暂缺。"),
-      "<small>"+(t[key]?fmt(count(key),0)+" 项":"暂缺")+"</small>"+more(key,n,suffix));
+    const missing=key.endsWith("_sina")&&!b.stats.sina;
+    return section(title||label, t[key]&&!missing?table(preview||cols,list.slice(0,n),true):note("当日数据暂缺。"),
+      "<small>"+(t[key]&&!missing?fmt(count(key),0)+" 项":"暂缺")+"</small>"+more(key,n,suffix));
   }
   function refreshList(){
     const q=$("find").value.toLowerCase().trim();
-    const matches=detailRows.filter(r=>[r.name,r.ts_code,r.industry,r.theme,r.leaders].some(v=>String(v||"").toLowerCase().includes(q)));
+    const matches=detailRows.filter(r=>[r.name,r.ts_code,r.industry,r.theme,r.leaders,r.related].some(v=>String(v||"").toLowerCase().includes(q)));
     const pages=Math.max(1,Math.ceil(matches.length/50));
     detailPage=Math.min(detailPage,pages-1);
     $("detail").innerHTML=table(specs[selected][1],matches.slice(detailPage*50,detailPage*50+50),false,true);
@@ -120,7 +239,7 @@
     const delta=m.turnover_yi-y.turnover_yi;
     const headline=intro("01　市场概览",price+strength,
       "上涨 "+fmt(m.up,0)+" 家，下跌 "+fmt(m.down,0)+" 家。成交额较前日"+(delta>=0?"增加 ":"减少 ")+fmt(Math.abs(delta),0)+" 亿元。");
-    const stats=tiles([["市场情绪",z.score+' <small style="display:inline">'+z.sentiment+'</small>'],["成交额 · 亿",fmt(m.turnover_yi,0)],
+    const stats=tiles([["市场情绪 · "+z.sentiment,'<button id="mood" class="jump" aria-label="查看近20日情绪">'+z.score+' <small>'+signed(z.change,"",0)+'</small></button>'],["成交额 · 亿",fmt(m.turnover_yi,0)],
       ["涨停 · 含 ST",'<span class="up">'+count("sealed")+'</span>'],["跌停",'<span class="down">'+count("down")+'</span>'],
       ["最高连板",z.height+" 板"],["封板率",percent(z.seal_rate)]]);
     const summary=strip("risk","盘中",idx?"上证 "+clock(idx.low[0])+" 见低点 "+fmt(idx.low[1])+"，"+clock(idx.high[0])+" 见高点 "+fmt(idx.high[1])+"。尾盘 30 分钟 "+signed(idx.last30)+"。":"当日分时暂缺。收盘站上 20 日均线的个股占 "+percent(b.today.values[2])+"。")+
@@ -144,6 +263,8 @@
       return '<div class="heat" style="margin:-4px -4px;padding:4px;background:rgba('+rgb+','+Math.min(.28,.025+Math.abs(x)*.039)+')">'+signed(x,"")+'</div>';
     }]);
     specs.rotation=["主题轮动",[name,...cols,["跑赢",r=>r.wins+"/5"],val("shift","涨幅名次变化",x=>signed(x,"",0),true),val("state","状态",esc,true)]];
+    specs.focus_rotation=["持续强势与新转强",specs.rotation[1]];
+    specs.rising=["新转强",specs.rotation[1]];
     const focus=rows("topics").slice(0,5);
     const data=["5 日均线","10 日均线","20 日均线","20 日新高","20 日新低"].map((name,i)=>({name,
       value:b.today.values[i],sample:b.today.samples[i],change:b.today.values[i]-b.prior.values[i],i}));
@@ -152,20 +273,20 @@
     const foreign=table([name,num("price","报价"),pc("after","15时后"),val("at","北京时间",clock)],f.foreign);
     return intro("02　市场宽度与风险","哪些题材连续跑赢市场",
         "每格表示板块当日等权涨幅减去全市场等权涨幅，单位为百分点。红色跑赢，蓝色跑输。")+
-      section("五大主线近 5 日",table(specs.rotation[1],focus,true),"<small>按今日主线评分排序</small>")+
+      section("五大主线近 5 日",table(specs.rotation[1],focus,true),more("focus_rotation",0,"强势与新转强")+more("rising",0,"转强榜"))+
       block("rotation",5,"持续跑赢榜")+note("按报告日成分回算，先看近 5 日跑赢天数，再按当日超额排序。名次变化为当日等权涨幅排名较前日上升的位数。")+
-      hint("状态如何区分","当日跑输或持平标为回落。当天跑赢且近 5 日至少 4 日跑赢标为持续强势，其余由昨日不占优转为今日跑赢的标为新转强。标签按本页定义，不能据此推断明日涨跌。")+
+      hint("状态如何区分","强势与新转强展示持续强势中今日超额前两名，以及新转强中近 5 日跑赢至少 3 日且涨幅排名上升最多的前四名。当日跑输或持平标为回落。当天跑赢且近 5 日至少 4 日跑赢标为持续强势，其余由昨日不占优转为今日跑赢的标为新转强。标签按本页定义，不能据此推断明日涨跌。")+
       grid(section("市场宽度",w+note("均线为收盘站上均线的比例。新高、新低与此前 20 个收盘比较，使用每日涨跌幅连乘后的价格路径。")),
         section("A 股收盘后",foreign+note("港股取腾讯行情，海外期指取 Yahoo Finance 同日 5 分钟报价，与北京时间 15:00 相比。缺少同日基准则略去。")))+
-      block("reversal",4)+block("selloff",4)+note("冲高回落要求盘中至少上涨 5% 且从最高价回落至少 5%。放量下跌要求成交量达到前 5 日均量的 2 倍且收跌至少 2%。");
+      block("reversal",4)+block("selloff",4)+note(more("combined",0,"同时命中 "+count("combined")+" 只")+"　冲高回落要求盘中至少上涨 5% 且从最高价回落至少 5%。放量下跌要求成交量达到前 5 日均量的 2 倍且收跌至少 2%。");
   }
   function themes(){
     const lead=rows("topics")[0],n=b.stats,tracked=snap.daily_leaders?.tracking||[];
     return intro("03　主线与概念",lead?esc(lead.name)+"综合得分居首":"当日主线暂缺",
       lead?"前五主线有 "+n.appearances+" 条成分记录，去重后 "+n.unique+" 只。"+n.limit_appearances+" 次涨停记录对应 "+n.limit_unique+" 只股票，避免重复计算。":"当日成分数据未通过核验。")+
-      block("topics",5,"今日主线")+note("当日等权涨幅、上涨占比、近 5 日累计涨幅均值、成交量倍数、涨停数分别取百分位，权重为 30%、20%、20%、15%、15%。每个概念至少 5 只成分有行情，且当日收涨、上涨占比不低于一半。")+
-      section("前期主线跟踪",table([name,val("status","状态"),pct,num("score","得分"),ret5,val("limit_count","涨停")],tracked,true),'<a href="index.html#daily-leaders">看板明细 ↗</a>')+
-      block("strongest",6)+block("weakest",5)+note("以当日东方财富概念成分计算，已排除交易筛选类标签。资金按股票汇总，覆盖不足 80% 留空，不同概念之间不可直接相加。");
+      block("topics",5,"今日主线")+note("当日 "+(n.themes||0)+" 个概念，"+(n.ranked||0)+" 个有可比行情。按当日等权涨幅、上涨占比、近 5 日累计涨幅均值、成交量倍数、涨停数分别取百分位，权重为 30%、20%、20%、15%、15%。每个概念至少 5 只成分有行情，且当日收涨、上涨占比不低于一半。")+
+      section("前期主线跟踪",table([name,val("status","状态"),pct,num("score","得分"),pc("return5","近5日",true),val("limit_count","涨停"),oneDay],tracked,true),'<a href="index.html#daily-leaders">看板明细 ↗</a>')+
+      block("strongest",6)+block("weakest",5)+note("以当日东方财富概念成分计算，已排除交易筛选类标签。资金按股票汇总，覆盖不足 80% 留空，不同概念之间不可直接相加。一日游率后 * 表示次日可比样本不足 10 次，点击比例查看分母。");
   }
   function steady(){
     const r=rows("aligned")[0]||rows("steady")[0];
@@ -176,12 +297,12 @@
       block("steady",10)+div("wide",more("aligned",0,"主线交集 "+count("aligned")+" 只")+more("streak",0,"至少连续 5 日上涨 "+count("streak")+" 只"))+
       note("近 5 日至少涨 4 天、累计 ≥3%，或近 10 日至少涨 7 天、累计 ≥6%。入选窗口无收盘涨停，单日涨幅 ≤5%，收盘最大回撤 ≤2.5%。前 5 日均额 ≥5,000 万元。剔除 ST 和退市整理股。两组均符合时展示 10 日，连涨天数最多统计 10 天。")+
       (review?.count?div("blurb",'<a href="#review">昨日回看 ↗</a>　'+review.count+' 只可比，'+review.up+' 只收涨，平均 '+signed(review.mean)+'，中位数 '+signed(review.median)+'，市场等权 '+signed(review.benchmark)+'。'):"")+
-      grid(block("highs",5,null,[name,pct,pc("ret5","近5日")]),block("divergence",5,null,[name,pct,flow]))+
-      note("收盘新高采用日涨跌幅连乘，超过此前 20 个交易日的最高收盘，前 5 日日均成交额 ≥5,000 万元。价跌净流入组当日成交额 ≥1 亿元，资金为东方财富估算。两组均剔除 ST 与退市整理股。");
+      grid(block("highs",5,null,[name,pct,pc("ret5","近5日")]),block("divergence",5,null,[name,pct,flow,sina]))+
+      note((b.stats.sina?more("divergence_sina",0,"新浪价跌净流入 "+count("divergence_sina")+" 只"):"新浪数据暂缺")+"　收盘新高采用日涨跌幅连乘，超过此前 20 个交易日的最高收盘，前 5 日日均成交额 ≥5,000 万元。价跌净流入组当日成交额 ≥1 亿元，东财和新浪分别排名。两组均剔除 ST 与退市整理股。");
   }
   function ma(){
     const n=b.stats,r=rows("bounce")[0];
-    return intro("05　盲点雷达","60 日均线上穿与回踩","检查收盘是否跨过均线，同时寻找上穿后拉升、回撤守线、再度放量上涨的股票。")+
+    return intro("05　盲点雷达","60 日均线上穿与回踩","点击股票名查看收盘、盘中最低价和均线，点击关联题材看完整归属。")+
       tiles([["当日上穿",count("cross")],["上穿且收涨",n.cross_up],["上穿量 ≥1.5 倍",n.cross_vol],["回踩再起",count("bounce")]])+
       block("bounce",5)+(r?div("blurb",esc(r.name)+" 于 "+md(r.cross_date)+" 上穿，"+md(r.peak_date)+" 见收盘高点，至昨日回撤 "+percent(r.drawdown)+"，昨收高于均线 "+percent(r.gap)+"。"):"")+
       note("过去 40 日上穿后收盘守线。至少再涨 2 天，峰值较上穿日高 ≥5% 且较当时均线高 ≥8%。随后至少跌 2 天，至昨回撤 ≥5%。确认日收涨 ≥5%，量高于昨日及此前 5 日均量。")+
@@ -235,15 +356,16 @@
       svg+div("caption","蓝线为收盘价，金点为试压高点，金线为均价。下方为近 "+r.vols.length+" 个交易日成交量。")+
       div("blurb","<b>"+r.trials.length+" 次试压，首末相隔 "+r.span+" 个交易日。</b> "+r.trials.map(([d,p])=>md(d)+" 为 "+fmt(p)+" 元").join("，")+"。");
   }
+  let source="";
   function money(){
     const n=b.stats;
-    return intro("07　成交与资金","放量方向与资金流向","个股主力净额采用东方财富估算，单位为亿元，已覆盖 "+n.flows+" 只。行业按证券行业分类汇总。")+
+    return intro("07　成交与资金","放量方向与资金流向","主力净额（亿元）按来源分别排名。东方财富 "+n.flows+" 只，新浪 "+(n.sina?n.sina+" 只":"暂缺")+"。两组估算不相加。")+
       block("volume",7)+note("成交额 ≥1 亿元，成交量相对前 5 日均量的倍数取两位小数后 ≥2.00，剔除 ST 与退市整理股。")+
       block("industry_volume",5)+
-      grid(block("stock_in",5,null,[name,pct,flow]),block("stock_out",5,null,[name,pct,flow]))+
-      grid(block("industry_in",5,null,[name,pct,flow]),block("industry_out",5,null,[name,pct,flow]))+
-      note("板块量倍数使用连续有行情的成分股合计量。行业资金覆盖低于 80% 时不参与排名。数据商口径不同可能导致净额差异，估算值无法证明机构真实买卖。")+
-      section("ETF 份额验证",table([name,pct,pc("share_1d_pct","份额日变动"),pc("share_5d_pct","份额5日变动"),val("share_date","份额日期")],
+      grid(...["stock_in","stock_out"].map(k=>block(k+source,5,specs[k][0],[name,pct,flow,sina])))+
+      grid(...["industry_in","industry_out"].map(k=>block(k+source,5,specs[k][0],[name,pct,flow,sina])))+
+      note("板块量倍数使用连续有行情的成分股合计量。按来源分别汇总，行业资金覆盖低于 80% 时不参与排名。新浪取主力净额 r0_net，东方财富取主力净额。数据商口径不同可能导致净额差异，估算值无法证明机构真实买卖。")+
+      section("ETF 份额验证",table([name,pc("pct_chg","今日"),pc("share_1d_pct","份额日变动"),pc("share_5d_pct","份额5日变动"),val("share_date","份额日期")],
         snap.etf.items.filter(r=>!r.stale && Number.isFinite(r.share_1d_pct)).sort((a,b)=>Math.abs(b.share_1d_pct)-Math.abs(a.share_1d_pct)).slice(0,6),true),
         '<a href="index.html#sec-etf">完整 ETF 看板 ↗</a>')+note("按份额日变化幅度排序，份额日期与行情可能不同。份额变化不能识别申购方。");
   }
@@ -265,10 +387,10 @@
   function ladder(){
     const z=b.sentiment,prev=b.review.find(r=>r.name==="涨停"&&r.horizon===1);
     return intro("09　涨停梯队","最高 "+z.height+" 板，"+z.first+" 只首板，"+(count("sealed")-z.first)+" 只连板",
-      "昨日涨停股中，今天有 "+prev.count+" 只可比，"+prev.up+" 只收涨，平均 "+signed(prev.mean)+"。")+
+      "昨日涨停股中，今天有 "+prev.count+" 只可比，"+prev.up+" 只收涨，平均 "+signed(prev.mean)+"。总体晋级 "+z.promoted+" / "+z.eligible+"（"+percent(z.promotion)+"）。")+
       tiles([["涨停",count("sealed")],["炸板",count("broken")],["封板率",percent(z.seal_rate)],...z.promotions.map(([a,c],i)=>[(i+1)+" 进 "+(i+2),c?a+" / "+c:"—"])])+
-      block("sealed",10)+note("含 ST，按逐日实际收盘价与交易所涨停价核算，停牌不跨日累计。晋级只比较昨日同一批股票。首封和开板次数由同花顺补充。原看板情绪区继续剔除 ST。")+
-      block("previous",6)+grid(block("broken",6),block("down",6))+
+      block("sealed",10)+note("含 ST，按逐日实际收盘价与交易所涨停价核算，停牌不跨日累计。晋级只比较昨日同一批股票。首封和开板次数优先东方财富，缺失时采用同花顺。两者记录可能有差异。原看板情绪区继续剔除 ST。")+
+      block("previous",6)+grid(block("broken",6,null,[name,pct,vol,amt]),block("down",6,null,[name,pct,flow,sina]))+
       note("盘中触及涨停、收盘低于涨停价计入炸板。跌停按实际收盘等于当日跌停价统计。");
   }
 
@@ -302,7 +424,17 @@
     if(!b) return;
     const id=Object.hasOwn(pages,location.hash.slice(1))?location.hash.slice(1):"today";
     dialog.close();
+    insight.close();
     $("page").innerHTML=pages[id][1]();
+    const head=$("page").querySelector(".kicker");
+    if(id==="money"){
+      head.insertAdjacentHTML("afterbegin",'<button class="jump" id="source">'+(source?"新浪排名 · 切换东财":"东财排名 · 切换新浪")+'</button>');
+      $("source").onclick=()=>{source=source?"":"_sina";show();$("source").focus({preventScroll:true})};
+    }else if(["review","themes","risk","ladder","steady","ma","pressure"].includes(id)){
+      const boards=["themes","risk"].includes(id);
+      const label=boards?"历史一日游率":"历史胜率 · 赔率"+(id==="review"?" · 一日游率":"");
+      head.insertAdjacentHTML("afterbegin",studyLink(label,boards?"boards":"models"));
+    }
     document.title=pages[id][0]+" · 每日收盘速读 "+snap.trade_date;
     for(const a of nav.children){
       if(a.hash==="#"+id){
@@ -341,7 +473,7 @@
     const freshness=sectorDates.assessDate(snap);
     $("notice").textContent=freshness.status==="current"?(freshness.preparing?"今日收盘数据准备中，当前为上一期。":""):
       "正在查看 "+snap.trade_date+" 的历史复盘。"+(freshness.target?"应到交易日 "+freshness.target+"。":"交易日历待核实。");
-    $("stamp").textContent="行情日期 "+snap.trade_date+"　生成于 "+new Date(snap.generated_at).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false})+"（北京时间）　Tushare · 东方财富 · 同花顺";
+    $("stamp").textContent="行情日期 "+snap.trade_date+"　生成于 "+new Date(snap.generated_at).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false})+"（北京时间）　Tushare · 东方财富 · 新浪 · 同花顺";
     document.querySelector("footer").hidden=false;
     show();
   }

@@ -2,7 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
 import json
-from math import erf, exp, log, sqrt
+from math import erf, exp, isfinite, log, sqrt
 import re
 from statistics import fmean, stdev
 from urllib.request import Request, urlopen
@@ -229,3 +229,78 @@ def fetch(read, token, days, existing):
     return dict(indices=[v[1] for v in indexes.values() if v[1]], foreign=foreign, basis=basis,
                 options=options, news=sorted(news, key=lambda r: r["time"], reverse=True)[:50],
                 basics={r["ts_code"]: r for r in basics if r["trade_date"] == previous})
+
+
+def sina_values(rows, quotes, *, tolerance=0):
+    """Instantaneous feeds have no date. Validate closes before taking r0_net, in yuan."""
+    values = {}
+    for row in rows:
+        symbol = str(row.get("symbol", ""))
+        code = symbol[2:] + "." + symbol[:2].upper()
+        if code not in quotes:
+            continue
+        try:
+            amount = float(row["r0_net"])
+            price = float(row["trade"])
+        except (TypeError, KeyError, ValueError):
+            continue
+        if isfinite(amount) and abs(price - quotes[code]["close"]) <= max(.005, tolerance*quotes[code]["close"]):
+            values[code] = amount / 1e8
+    return values
+
+
+def sina_daily(day, quotes):
+    # Hold back the entire undated list if the index stamp or broad price match fails.
+    ref = "https://vip.stock.finance.sina.com.cn/moneyflow/"
+    base = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/MoneyFlow."
+    def get(url):
+        req = Request(url, headers={"User-Agent": "Mozilla/5.0", "Referer": ref})
+        try:
+            with urlopen(req, timeout=15) as response:
+                return response.read()
+        except TimeoutError:
+            with urlopen(req, timeout=15) as response:
+                return response.read()
+    iso = datetime.strptime(day, "%Y%m%d").date().isoformat()
+    stamp = get("https://hq.sinajs.cn/list=sh000001,sz399001").decode("gb18030")
+    if len(re.findall(r"," + iso + r",(?:1[5-9]|2[0-3]):\d\d:\d\d,", stamp)) < 2:
+        return {}
+    count = int(json.loads(get(base + "ssc_bkzj_ssggzj?bankuai=&shichang=")))
+    if not (len(quotes)*.8 <= count <= 20000):
+        return {}
+    def fetch(page):
+        url = base + "ssl_bkzj_ssggzj?page=%d&num=1000&sort=symbol&asc=1&bankuai=&shichang=" % page
+        return json.loads(get(url))
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        rows = [r for batch in pool.map(fetch, range(1, (count+999)//1000 + 1)) for r in batch]
+    # The indicative price can predate the closing auction. Require a broad match
+    # as well as exact prices across a large subset before tolerating small gaps.
+    matched = sina_values(rows, quotes, tolerance=.01)
+    if len(matched) < .9 * len(quotes) or len(sina_values(rows, quotes)) < .4 * len(quotes):
+        return {}
+    return matched
+
+
+def east_seals(pool, quotes, sealed):
+    # qdate may be the current server day even for a dated past query.
+    by_number = {k[:6]: k for k in sealed}
+    result = {}
+    for item in pool:
+        k = by_number.get(item.get("c"))
+        if not k or not item.get("p") or abs(item["p"]/1000-quotes[k]["close"]) > .005:
+            continue
+        first = str(item.get("fbt") or "").zfill(6)
+        n = item.get("zbc")
+        if len(first) == 6 and first.isdigit() and "092500" <= first <= "150000" and isinstance(n, int) and n >= 0:
+            result[k] = dict(first=first[:2]+":"+first[2:4], opens=n)
+    return result
+
+
+def east_pool(day, quotes, sealed):
+    url = ("https://push2ex.eastmoney.com/getTopicZTPool?ut=7eea3edcaed734bea9cbfc24409ed989"
+           "&dpt=wz.ztzt&Pageindex=0&pagesize=1000&sort=fbt%3Aasc&date=" + day)
+    req = Request(url, headers={"Referer": "https://data.eastmoney.com/", "User-Agent": "Mozilla/5.0"})
+    with urlopen(req, timeout=14) as response:
+        rows = json.load(response)["data"]["pool"]
+    matched = east_seals(rows, quotes, sealed)
+    return matched if rows and len(matched) >= .9*len(rows) else {}
