@@ -1420,11 +1420,14 @@ def main() -> None:
                        existing.get("closing", {}).get("archive"), existing.get("closing", {}).get("history"))
     if current == latest and "daily_leaders" in existing and "daily_leaders" not in snapshot:
         raise ValueError("主线数据暂缺，保留同日完整快照")
+    brief_feeds.keep_same_day(snapshot["closing"], existing.get("closing", {}))
     if current == latest and existing.get("closing", {}).get("stats", {}).get("sina") and not snapshot["closing"]["stats"]["sina"]:
         print("新浪资金暂缺，保留已核验的同日速读", flush=True)
         prior = existing["closing"]
         if snapshot["closing"].get("history"):
             prior["history"] = snapshot["closing"]["history"]
+        for key in ("foreign", "east_news"):
+            prior["feeds"][key] = snapshot["closing"]["feeds"][key]
         snapshot["closing"] = prior
     steady = snapshot["price_signals"]["steady"]
     previous_steady = existing.get("price_signals", {}).get("steady")
