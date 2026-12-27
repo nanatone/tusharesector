@@ -1,6 +1,8 @@
 """Date-matched supporting markets for the closing brief. All secondary feeds are optional."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone, timedelta
+from html import unescape
+from http.client import HTTPException
 import json
 from math import erf, exp, isfinite, log, sqrt
 import re
@@ -18,7 +20,7 @@ OPTIONS = {"IO": "IF", "HO": "IH", "MO": "IM"}
 def optional(fn, *args, **kwargs):
     try:
         return fn(*args, **kwargs)
-    except (KeyError, ValueError, TypeError, IndexError, ArithmeticError, OSError) as error:
+    except (KeyError, ValueError, TypeError, IndexError, ArithmeticError, OSError, HTTPException) as error:
         print(f"速读补充数据暂缺 {fn.__name__} {type(error).__name__}", flush=True)
 
 
@@ -49,16 +51,123 @@ def intraday(symbol, day):
     return minutes(payload["data"][symbol]["data"], day)
 
 
-def foreign_future(symbol, name, day):
-    result = minute_json("https://query1.finance.yahoo.com/v8/finance/chart/" + symbol + "%3DF?interval=5m&range=5d")
-    bars = result["chart"]["result"][0]
-    times = [datetime.fromtimestamp(t, CN).strftime("%Y%m%d%H%M") for t in bars["timestamp"]]
-    line = {t[-4:]: v for t, v in zip(times, bars["indicators"]["quote"][0]["open"])
-            if t[:8] == day and "1500" <= t[-4:] <= "1730" and v and v > 0}
-    if "1500" in line and max(line) >= "1700":
-        end = max(line)
-        return dict(name=name, at=end, price=round(line[end], 2), pct=None,
-                    after=round(100*(line[end]/line["1500"]-1), 2), source="Yahoo Finance")
+def us_quote(ticks, daily, day):
+    """A Beijing afternoon snapshot. Do not use the latest quote for a different day."""
+    def bars(data, field):
+        if not data:
+            return {}
+        values = data["indicators"]["quote"][0][field]
+        return {datetime.fromtimestamp(t, CN).strftime("%Y%m%d%H%M"): v
+                for t, v in zip(data["timestamp"], values) if v and v > 0}
+
+    line = {t[8:]: v for t, v in bars(ticks, "open").items() if t[:8] == day and "1500" <= t[8:] <= "1730"}
+    if not line or max(line) < "1700":
+        return
+    end = max(line)
+    price = line[end]
+    # Contract-specific daily close. Continuous futures can change contracts over a weekend.
+    prev = max(((t, v) for t, v in bars(daily, "close").items() if t[:8] < day), default=None)
+    return dict(at=end, price=round(price, 2),
+                after=round(100*(price/line["1500"]-1), 2) if "1500" in line else None,
+                pct=round(100*(price/prev[1]-1), 2) if prev else None,
+                ref_date=prev[0][:8] if prev else None)
+
+
+def foreign_future(symbol, day):
+    def chart(code, period):
+        url = "https://query1.finance.yahoo.com/v8/finance/chart/"+code+"?interval="+period
+        return minute_json(url)["chart"]["result"][0]
+    active = chart(symbol+"%3DF", "5m&range=5d")
+    month = re.search(r"\b(Mar|Jun|Sep|Dec) (\d\d)$", active["meta"].get("shortName", ""))
+    if not month:
+        return
+    letter = {"Mar":"H", "Jun":"M", "Sep":"U", "Dec":"Z"}[month[1]]
+    contract = symbol+letter+month[2]
+    code = contract+(".CBT" if symbol == "YM" else ".CME")
+    ticks = chart(code, "5m&range=5d")
+    daily = optional(chart, code, "1d&range=1mo") or {}
+    if ticks["meta"]["symbol"] != code or (daily and daily["meta"]["symbol"] != code):
+        return
+    row = us_quote(ticks, daily, day)
+    if row:
+        return dict(row, contract=contract, status="延时行情", source="Yahoo Finance",
+                    href="https://finance.yahoo.com/quote/"+code+"/")
+
+
+ETNET = "https://www.etnet.com.hk/www/tc/futures/index.php"
+
+
+def hsi_night(html, day):
+    # The night card may still show the previous session even though the page has refreshed.
+    text = " ".join(unescape(re.sub("<[^>]*>", " ", html)).replace(",", "").split())
+    stamp = re.search(r"期貨之報價為即時更新[：:]\s*(\d{2}/\d{2}/\d{4}) (\d\d):(\d\d)", text)
+    if not stamp or datetime.strptime(stamp[1], "%d/%m/%Y").strftime("%Y%m%d") != day or stamp[2] < "17":
+        return
+    m = re.search(r"恒生指數期貨\((\d\d)/(\d{4})\)\s+夜市\s+([\d.]+).{0,220}?前收市[:：]\s*([\d.]+)", text)
+    if not m:
+        return
+    regular = re.search(r"恒生指數期貨\("+m[1]+"/"+m[2]+r"\)\s+(?:日市\s+)?([\d.]+)", text[:m.start()])
+    price, ref = float(m[3]), float(m[4])
+    if not regular or ref <= 0 or price <= 0 or float(regular[1]) != ref:
+        return
+    return dict(contract="HSI"+m[2][-2:]+m[1], at=stamp[2]+stamp[3], price=price,
+                pct=round(100*(price/ref-1), 2), after=None, status="夜市", source="经济通", href=ETNET)
+
+
+def night_session(day):
+    req = Request(ETNET, headers={"User-Agent": "Mozilla/5.0"})
+    with urlopen(req, timeout=12) as response:
+        return hsi_night(response.read().decode("utf8"), day)
+
+
+def cross_markets(day, query):
+    def closed(api):
+        cal = query(api, "cal_date,is_open", start_date=day, end_date=day)
+        return any(r.get("cal_date") == day and str(r.get("is_open")) == "0" for r in cal)
+    hk_closed, us_closed = closed("hk_tradecal"), closed("us_tradecal")
+    markets = [("hkHSI", "恒生指数"), ("hkHSTECH", "恒生科技"), ("hkHSCEI", "国企指数"),
+               ("HSI", "恒指期货"), ("ES", "标普500期货"), ("NQ", "纳指100期货"), ("YM", "道指期货")]
+
+    def read(pair):
+        code, name = pair
+        if code.startswith("hk"):
+            source, href = "腾讯", "https://gu.qq.com/"+code
+            data = None if hk_closed else optional(intraday, code, day)
+            if data and data["at"] >= "1600":
+                return dict(name=name, source=source, href=href, status="已收盘",
+                            **{k:data[k] for k in ("at","price","after","pct")})
+            status = "休市" if hk_closed else "报价暂缺"
+        elif code == "HSI":
+            source, href = "经济通", ETNET
+            data = None if hk_closed else optional(night_session, day)
+            if data:
+                return dict(name=name, **data)
+            status = "休市" if hk_closed else "夜市暂缺"
+        else:
+            source, href = "Yahoo Finance", "https://finance.yahoo.com/quote/"+code+"%3DF/"
+            data = optional(foreign_future, code, day)
+            if data:
+                return dict(name=name, **data)
+            # The US equity calendar alone cannot establish the futures trading schedule.
+            status = "现货休市" if us_closed else "报价暂缺"
+        return dict(name=name, status=status, source=source, href=href, price=None, at=None, pct=None, after=None)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        return list(pool.map(read, markets))
+
+
+def keep_same_day(new, old):
+    """A delayed retry can run after the night session has disappeared from the source."""
+    if not new.get("date") or new["date"] != old.get("date"):
+        return
+    feeds, previous = new["feeds"], old.get("feeds", {})
+    known = {r["name"]: r for r in previous.get("foreign", []) if r.get("price") is not None}
+    for i, row in enumerate(feeds["foreign"]):
+        past = known.get(row["name"])
+        if past and row.get("price") is None and row.get("status") != "休市":
+            feeds["foreign"][i] = past
+    if not feeds["east_news"] and previous.get("east_news"):
+        feeds["east_news"] = previous["east_news"]
 
 
 def option_price(forward, strike, term, sigma, cp):
@@ -163,6 +272,113 @@ def derivatives(series, day, previous, basic, futures, options, yesterday):
                              change=round(row["iv"]-prev[name]["iv"], 2) if name in prev else None))
     return basis, opts
 
+def derivative_summary(basis, options):
+    """Compare like contracts, distinguishing a narrower discount from a sign reversal."""
+    def first(rows):
+        groups = {}
+        for row in sorted(rows, key=lambda r: r["name"][2:]):
+            groups.setdefault(row["name"][:2], row)
+        return list(groups.values())
+
+    front = first(basis)
+    summary, moves = [], {}
+    if front:
+        n = sum(r["basis"] < 0 for r in front)
+        summary.append(f"{len(front)}个近月期指均贴水。" if n == len(front) and n > 1
+                       else f"{len(front)}个近月期指中有{n}个贴水。")
+    for r in front:
+        new, change = r["basis"], r.get("change")
+        if change is None:
+            continue
+        old = round(new-change, 2)
+        state = lambda x: "升水" if x > 0 else "贴水" if x < 0 else "平价"
+        if state(old) != state(new):
+            text = "由"+state(old)+"转"+state(new)
+        elif not change:
+            text = "基差不变"
+        else:
+            text = state(new)+("收窄" if abs(new) < abs(old) else "扩大")
+        moves.setdefault(text, []).append(r["index"])
+    if moves:
+        summary.append("，".join("、".join(labels)+key for key, labels in moves.items())+"。")
+    iv = [r for r in first(options) if r.get("change") is not None]
+    if iv:
+        up, down = [sum(sign*r["change"] > 0 for r in iv) for sign in (1,-1)]
+        if len(iv) == 3 and 3 in (up, down):
+            summary.append("三类近月平值 IV 均"+("回落" if down else "上升")+"。")
+        else:
+            parts = [f"{n}类{label}" for n, label in ((up, "上升"), (down, "回落"), (len(iv)-up-down, "持平")) if n]
+            summary.append("近月平值 IV "+"、".join(parts)+"。")
+        largest = max(abs(r["change"]) for r in iv)
+        if largest:
+            winners = "、".join(f"{r['name']} {'上升' if r['change']>0 else '下降'} {largest:.2f} 个波动率点"
+                               for r in iv if abs(r["change"]) == largest)
+            summary.append(winners+("，变化最大。" if len(iv)>1 else "。"))
+    return "".join(summary) or "当日可比数据暂缺。"
+
+
+def east_news(rows, day):
+    """Filter by published time, not the date embedded in a URL or the time of scraping."""
+    iso = datetime.strptime(day, "%Y%m%d").date().isoformat()
+    policy = re.compile(r"国务院|证监会|央行|人民银行|财政|国资委|发改委|工信部|商务部|外交部|政策|立法|制裁|监管|出口管制|税率|货币政策")
+    close = re.compile(r"涨停复盘|A股三大指数|A股收评|A股收盘|收盘综述|沪指收")
+    macro = re.compile(r"全球央行|利率|加息|降息|降准|货币政策|流动性|稳市|平准基金|宏观")
+    sector = re.compile(r"半导体|芯片|算力|人工智能|机器人|航天|光伏|存储|消费|能源|电池|有色|地产|英伟达|ETF|科创|新股|港股|投资额|产业|产能|订单|股票|股市|指数|涨停|A股|沪指|创业板|AI|DRAM|GPU")
+    groups = {"市场":[], "政策":[]}
+    seen = set()
+    for r in sorted(rows, key=lambda x:x.get("showTime") or "", reverse=True):
+        stamp = r.get("showTime") or ""
+        title = " ".join(unescape(r.get("title") or "").split())
+        href = r.get("uniqueUrl") or ""
+        if not (iso+" 00:00:00" <= stamp <= iso+" 17:30:00" and
+                re.fullmatch(r"https://[a-z0-9-]+\.eastmoney\.com/a/\d+\.html", href)):
+            continue
+        if not title or href in seen or title in seen or re.search(r"广告|推广|抽奖|直播预告", title):
+            continue
+        tag = "政策" if policy.search(title) and not re.search("全球央行|海外央行", title) else "市场"
+        priority = 1 if sector.search(title) else 0
+        if macro.search(title):
+            priority = 2
+        if (sector.search(title) and re.search("投资额|投产|扩产|布局|签约|研发中心|获批收购", title)
+                and not re.search("机构调研|龙虎榜|概念股", title)):
+            priority = 3
+        if re.search("全球央行|利率决议|降准|货币政策", title):
+            priority = 4
+        if close.search(title):
+            priority = 5
+        if not priority and tag == "市场":
+            continue
+        seen.update((title, href))
+        groups[tag].append((priority if tag=="市场" else int(bool(re.search("财政|国常会|商务部|立法|制裁|央行|国务院|证监会发布",title))),
+                            dict(name=title, time=stamp[11:16], tag=tag, source="东方财富", href=href)))
+    def ranked(tag):
+        return [item for _,item in sorted(groups[tag], key=lambda x:-x[0])]
+    # Reserve room for industry developments even on days full of monetary policy stories.
+    market, rules = ranked("市场"), ranked("政策")
+    featured = [r for r in market if close.search(r["name"])][:2]
+    featured += [r for r in market if macro.search(r["name"]) and r not in featured][:1]
+    featured += [r for r in market if not macro.search(r["name"]) and r not in featured][:5-len(featured)]
+    lead = featured+rules[:3]
+    return (lead+[r for r in market+rules if r not in lead])[:50]
+
+
+def east_headlines(day):
+    url = ("https://np-listapi.eastmoney.com/comm/web/getNewsByColumns?client=web&biz=web_news_col"
+           "&column=345&order=1&needInteractData=0&page_index={}&page_size=200&req_trace=finance"
+           "&fields=code,showTime,title,uniqueUrl,url&types=1,20")
+    iso = datetime.strptime(day, "%Y%m%d").date().isoformat()
+    rows = []
+    for i in range(1, 7):
+        result = optional(minute_json, url.format(i)) or {}
+        batch = (result.get("data") or {}).get("list") or []
+        if not batch:
+            break
+        rows.extend(batch)
+        if len(batch) < 200 or all((r.get("showTime") or "")[:10] < iso for r in batch[-10:]):
+            break
+    return east_news(rows, day)
+
+
 def pressure_volumes(read, token, brief):
     """Request the older volume bars only for charted stocks. Keep recent bars on feed failure."""
     dates = brief["dates"]
@@ -196,19 +412,9 @@ def fetch(read, token, days, existing):
                             ret5=round(100*(last["close"]/series[-6]["close"]-1), 2),
                             ret20=round(100*(last["close"]/series[-21]["close"]-1), 2),
                             spark=[round(r["close"], 2) for r in series[-22:]], minute=minute)
-    def cross(pair):
-        code, name = pair
-        if code.startswith("hk"):
-            data = optional(intraday, code, day)
-            if data and data["at"] >= "1600":
-                return dict(name=name, source="腾讯", **{k: data[k] for k in ("at", "price", "after", "pct")})
-        else:
-            return optional(foreign_future, code, name, day)
-    overseas = [("hkHSI", "恒生指数"), ("hkHSTECH", "恒生科技"), ("hkHSCEI", "国企指数"),
-                ("ES", "标普500期货"), ("NQ", "纳指100期货"), ("YM", "道指期货")]
     with ThreadPoolExecutor(max_workers=4) as pool:
         indexes = dict(zip(INDEX, pool.map(stock_index, INDEX)))
-        foreign = [r for r in pool.map(cross, overseas) if r]
+    foreign = cross_markets(day, query)
     series = {k: v[0] for k, v in indexes.items()}
     basics = query("daily_basic", "ts_code,trade_date,pe_ttm,pb,total_mv", trade_date=previous)
     basic = query("fut_basic", "ts_code,delist_date", exchange="CFFEX", fut_type="1")
@@ -227,7 +433,8 @@ def fetch(read, token, days, existing):
         tag = "政策" if re.search(r"央行|证监会|国务院|财政部|发改委|工信部|商务部|政策", title) else "市场"
         news.append(dict(name=title, time=r["pub_time"][11:16], source=r["src"], href=r["url"], tag=tag))
     return dict(indices=[v[1] for v in indexes.values() if v[1]], foreign=foreign, basis=basis,
-                options=options, news=sorted(news, key=lambda r: r["time"], reverse=True)[:50],
+                options=options, summary=derivative_summary(basis, options), east_news=east_headlines(day),
+                news=sorted(news, key=lambda r: r["time"], reverse=True)[:50],
                 basics={r["ts_code"]: r for r in basics if r["trade_date"] == previous})
 
 

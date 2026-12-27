@@ -88,6 +88,17 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   transition: background .15s;
 }
 .dl-btn:hover { background: #227988; color: #fff; }
+#open-brief { color: #142f41; background: #ffdb87; border-color: #ffe7ae; }
+#open-brief:hover, #open-brief:focus-visible { background: #ffecbc; }
+@media (max-width: 510px) {
+  .refresh-area { column-gap: 3px; font-size: 11px; }
+  .refresh-area .dl-btn, .refresh-area #refresh { padding-inline: 3px; min-height: 28px; display: inline-flex; align-items: center; }
+  .refresh-area .dl-btn[hidden] { display: none; }
+}
+@media (max-width: 384px) {
+  .refresh-area { column-gap: 6px; font-size: .78rem; }
+  .refresh-area .dl-btn { padding-inline: 6px; }
+}
 #refresh {
   color: inherit;
   background: #24475b;

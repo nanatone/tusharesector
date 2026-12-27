@@ -220,10 +220,53 @@
   $("close").onclick=()=>dialog.close();
   $("paging").onclick=e=>{if(e.target.id==="prev"||e.target.id==="next"){detailPage+=e.target.id==="next"?1:-1;refreshList()}};
   dialog.onclick=e=>{if(e.target===dialog){const r=dialog.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close()}};
-  function news(n, start=0, brief=false){
+  function sourceLink(label,url){
+    return /^https:\/\//.test(url||"")?'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+' ↗</a>':esc(label);
+  }
+  function marketView(detail=false){
+    const items=f.foreign||[];
+    if(!items.length) return note("报告日跨市场报价暂缺。");
+    const link=["来源",r=>sourceLink(r.source,r.href)];
+    const identity=["市场",r=>esc(r.name)+(r.contract?"<small>"+esc(r.contract)+"</small>":"")];
+    const status=val("status","状态");
+    const cols=[identity,num("price","点位"),pct,pc("after","15点后"),val("at","北京",clock),status];
+    const noPrices=items.every(r=>!Number.isFinite(r.price));
+    const details=[identity,num("price","点位"),pc("pct","涨跌幅"),pc("after","15:00 后"),
+      ["北京时间",r=>r.at?md(b.date)+" "+clock(r.at):"—"],status,link];
+    const base=note("港股指数取收盘值。恒指夜市涨跌以同合约日市收盘为基准。美股期指取北京时间 17:00 至 17:30 间可用的最后一根 5 分钟线开盘价，较同合约上一交易日收盘计算。分时行情有延迟。");
+    return (detail?table(details,items):div("market-box",table(noPrices?[identity,status,link]:cols,items,true)))+
+      (detail?base:"")+note("15 点后按同日 15:00 至报价时刻计算。缺少基准时留空。"+
+        (items.some(r=>r.status==="现货休市")?"美股现货休市，观察时段内未取得对应期指报价。":""));
+  }
+  function maturityCell(rate,scale){
+    if(!Number.isFinite(rate)) return "—";
+    const width=Math.abs(rate)*50/scale;
+    return signed(rate)+'<span class="curve-bar" aria-hidden="true"><i style="left:'+(rate<0?50-width:50)+'%;width:'+width+'%;background:var(--'+(rate<0?"teal":"red")+')"></i></span>';
+  }
+  function sources(){
+    const links=[
+      ["日线","https://tushare.pro/document/2?doc_id=27"],["每日指标","https://tushare.pro/document/2?doc_id=32"],
+      ["股票资料","https://tushare.pro/document/2?doc_id=25"],["东方财富概念","https://quote.eastmoney.com/center/boardlist.html#concept_board"],
+      ["东方财富涨停池","https://data.eastmoney.com/ztpool/"],["东方财富资金","https://data.eastmoney.com/zjlx/"],
+      ["新浪资金流向","https://vip.stock.finance.sina.com.cn/moneyflow/"],["腾讯分时","https://gu.qq.com/"],
+      ["经济通恒指期货","https://www.etnet.com.hk/www/tc/futures/index.php"],["海外期指","https://finance.yahoo.com/markets/commodities/"],
+      ["中金所","https://www.cffex.com.cn/"],["东方财富资讯精华","https://finance.eastmoney.com/a/cywjh.html"],
+      ["新浪财经","https://finance.sina.com.cn/"]];
+    return div("source-list",links.map(([name,url])=>sourceLink(name,url)).join(""))+
+      note("日线、期指期权和指标由 Tushare 提供。分时与新闻以各行标注为准。链接打开来源网站，当前行情可能已变化。");
+  }
+  function headlineList(){
+    const east=f.east_news||[], lead=east.length?east:f.news;
+    const rest=lead.length>8?hint("展开其余 "+(lead.length-8)+" 条",news(50,8,false,lead)):"";
+    const sina=east.length&&f.news.length?hint("新浪财经 · "+f.news.length+" 条",news(50)):"";
+    return news(8,0,false,lead)+rest+sina+note((east.length?"东方财富优先展示收盘、宏观和产业要闻，并单列政策消息。":"东方财富当日要闻暂缺，显示新浪财经。")+
+      "按报告日北京时间筛选，点击标题查看原文。新闻和涨跌之间未必存在因果关系。");
+  }
+  function news(n, start=0, brief=false, items=f.news){
     const topics=rows("topics").slice(0,5).map(r=>r.name);
-    const related=f.news.filter(r=>/沪指|全市场|上证|收盘|复盘|超\d+家|创业板指|三大指数|央行|国务院|财政部/.test(r.name)||topics.some(k=>r.name.includes(k)));
-    const list=(brief?related:f.news).slice(start,n);
+    const source=brief && f.east_news?.length?f.east_news:items;
+    const related=source.filter(r=>/沪指|全市场|上证|收盘|复盘|超\d+家|创业板指|三大指数|央行|国务院|财政部/.test(r.name)||topics.some(k=>r.name.includes(k)));
+    const list=(brief&&related.length?related:source).slice(start,n);
     return list.length?div("news",list.map(r=>'<a target="_blank" rel="noopener noreferrer" href="'+esc(r.href)+'"><small>'+esc(r.time)+'　'+esc(r.tag)+'</small><span>'+esc(r.name)+'</span><small>'+esc(r.source)+' ↗</small></a>').join("")):note("该交易日暂无匹配要闻。");
   }
 
@@ -270,14 +313,14 @@
       value:b.today.values[i],sample:b.today.samples[i],change:b.today.values[i]-b.prior.values[i],i}));
     const w=table([name,["今日",r=>r.i<3?fmt(r.value,1)+"%":fmt(r.value,0)+" 只"],
       ["较前日",r=>signed(r.change,r.i<3?" 点":" 只",r.i<3?1:0)],val("sample","样本")],data);
-    const foreign=table([name,num("price","报价"),pc("after","15时后"),val("at","北京时间",clock)],f.foreign);
+    const foreign=marketView();
     return intro("02　市场宽度与风险","哪些题材连续跑赢市场",
         "每格表示板块当日等权涨幅减去全市场等权涨幅，单位为百分点。红色跑赢，蓝色跑输。")+
       section("五大主线近 5 日",table(specs.rotation[1],focus,true),more("focus_rotation",0,"强势与新转强")+more("rising",0,"转强榜"))+
       block("rotation",5,"持续跑赢榜")+note("按报告日成分回算，先看近 5 日跑赢天数，再按当日超额排序。名次变化为当日等权涨幅排名较前日上升的位数。")+
       hint("状态如何区分","强势与新转强展示持续强势中今日超额前两名，以及新转强中近 5 日跑赢至少 3 日且涨幅排名上升最多的前四名。当日跑输或持平标为回落。当天跑赢且近 5 日至少 4 日跑赢标为持续强势，其余由昨日不占优转为今日跑赢的标为新转强。标签按本页定义，不能据此推断明日涨跌。")+
       grid(section("市场宽度",w+note("均线为收盘站上均线的比例。新高、新低与此前 20 个收盘比较，使用每日涨跌幅连乘后的价格路径。")),
-        section("A 股收盘后",foreign+note("港股取腾讯行情，海外期指取 Yahoo Finance 同日 5 分钟报价，与北京时间 15:00 相比。缺少同日基准则略去。")))+
+        section("A 股收盘后",foreign,'<button class="more" id="cross-detail">行情与来源</button>'))+
       block("reversal",4)+block("selloff",4)+note(more("combined",0,"同时命中 "+count("combined")+" 只")+"　冲高回落要求盘中至少上涨 5% 且从最高价回落至少 5%。放量下跌要求成交量达到前 5 日均量的 2 倍且收跌至少 2%。");
   }
   function themes(){
@@ -397,13 +440,14 @@
   function derivatives(){
     const basis=f.basis, months=[...new Set(basis.map(x=>x.name.slice(2)))].sort();
     const front=basis.filter((r,i)=>basis.findIndex(v=>v.index===r.index)===i);
+    const scale=Math.max(5,...basis.map(r=>Math.ceil(Math.abs(r.pct))));
     const curve=front.map(r=>({name:r.index,rows:basis.filter(v=>v.index===r.index)}));
     return intro("10　股指期货与期权","股指期货升贴水与期权波动",
-      front.length?front.length+" 个近月合约中有 "+front.filter(r=>r.basis<0).length+" 个贴水。基差和波动率均按当日收盘计算。":"当日中金所数据暂缺。")+
-      section("近月期货",table([name,num("spot","现货"),num("close","期货"),val("basis","基差",x=>signed(x,"")),pc("pct","升贴水率"),val("change","基差变化",x=>signed(x,"")),pc("annual","年化"),val("days","余天"),val("oi","持仓",x=>fmt(x,0)),val("oi_change","日增减",x=>signed(x,"",0))],front,true))+
+      f.summary||(front.length?"基差和波动率均按当日收盘计算。":"当日中金所数据暂缺。"))+
+      section("近月期货",table([["标的与合约",r=>esc(r.index)+"<small>"+esc(r.name)+"</small>"],num("spot","现货"),num("close","期货"),val("basis","基差",x=>signed(x,"")),pc("pct","升贴水率"),val("change","基差变化",x=>signed(x,"")),pc("annual","年化"),val("days","余天"),val("oi","持仓",x=>fmt(x,0)),val("oi_change","日增减",x=>signed(x,"",0))],front,true))+
       note("基差为期货减现货。年化升贴水率按 365 天折算，剩余不足 7 日不计算。基差变化按同一合约对比上一交易日。")+
-      section("各到期月升贴水率",table([name,...months.map(m=>["20"+m.slice(0,2)+"."+m.slice(2),r=>signed(r.rows.find(v=>v.name.endsWith(m))?.pct)])],curve,true))+
-      section("期权隐含波动率",table([name,val("days","余天"),val("strike","行权价"),val("iv","平值 IV",percent),
+      section("各到期月升贴水率",table([name,...months.map(m=>["20"+m.slice(0,2)+"."+m.slice(2),r=>maturityCell(r.rows.find(v=>v.name.endsWith(m))?.pct,scale)])],curve,true),"<small>中线为平价 · 左贴水 / 右升水 · ±"+scale+"%</small>")+
+      section("期权隐含波动率",table([["标的与合约",r=>esc(({IO:"沪深300",HO:"上证50",MO:"中证1000"})[r.name.slice(0,2)])+"<small>"+esc(r.name)+"</small>"],val("days","余天"),val("strike","行权价"),val("iv","平值 IV",percent),
         val("change","IV 变化",x=>signed(x,"")),val("rv","RV20",percent),val("gap","IV−RV",x=>signed(x,"")),
         val("skew","偏度",x=>signed(x,"")),num("vol_pcr","成交 PCR"),num("oi_pcr","持仓 PCR")],f.options,true))+
       note("按 Tushare 中金所日线，取剩余至少 7 天的最近两期。IV 为按期权平价关系估算远期后，以 Black-76 模型、假设年利率 1.5% 反推的平值看涨和看跌隐含波动率均值。RV20 为指数 20 日对数收益年化波动率。")+
@@ -414,8 +458,8 @@
       section("核心因子",table([name,val("left","左组"),pc("a","今日"),val("right","右组"),pc("b","今日"),
         val("diff","左减右·点",x=>signed(x,"")),val("size","每组样本")],b.factors,true))+
       note("依次使用昨日总市值、正 PE（TTM）、正 PB、前 5 日涨幅、前 5 日日均成交额、前 20 日涨幅、前 20 日日收益标准差、前 5 日均量除以此前 15 日均量。剔除 ST 与退市整理股，缺数个股不参与相应因子。")+
-      section("政策与市场事件",news(7)+(f.news.length>7?hint("展开其余 "+(f.news.length-7)+" 条",news(50,7)):""),"<small>北京时间 · 截至 17:30</small>")+
-      note("新浪财经要闻按标题关键词筛选，点击查看原文。新闻按发布时间排列，不表示股价波动的原因。");
+      section("政策与市场事件",headlineList(),"<small>北京时间 · 截至 17:30</small>")+
+      section("数据来源",sources());
   }
   const pages={today:["速读",today],risk:["轮动风险",risk],themes:["主线",themes],steady:["稳步上涨",steady],
     ma:["60日均线",ma],pressure:["压力突破",pressure],money:["量价资金",money],review:["昨日回看",review],
@@ -442,6 +486,7 @@
         nav.scrollLeft=a.offsetLeft-nav.offsetLeft-(nav.clientWidth-a.clientWidth)/2;
       }else a.removeAttribute("aria-current");
     }
+    if($("cross-detail")) $("cross-detail").onclick=()=>openInsight("港股指数与港美股指期货 · "+snap.trade_date,marketView(true));
     if($("pick")){$("pick").onchange=plot;plot()}
     window.scrollTo(0,0);
   }
@@ -474,6 +519,7 @@
     $("notice").textContent=freshness.status==="current"?(freshness.preparing?"今日收盘数据准备中，当前为上一期。":""):
       "正在查看 "+snap.trade_date+" 的历史复盘。"+(freshness.target?"应到交易日 "+freshness.target+"。":"交易日历待核实。");
     $("stamp").textContent="行情日期 "+snap.trade_date+"　生成于 "+new Date(snap.generated_at).toLocaleString("zh-CN",{timeZone:"Asia/Shanghai",hour12:false})+"（北京时间）　Tushare · 东方财富 · 新浪 · 同花顺";
+    $("sources").onclick=()=>openInsight("数据来源",sources());
     document.querySelector("footer").hidden=false;
     show();
   }
