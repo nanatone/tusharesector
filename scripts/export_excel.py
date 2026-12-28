@@ -603,6 +603,95 @@ def _four_red_sheet(snapshot: dict) -> tuple[str, list[str], list[list]]:
     return "19_四红首日_4RED", headers, rows
 
 
+def _main_theme_radar_sheet(snapshot: dict) -> tuple[str, list[str], list[list]]:
+    headers = [
+        "类别", "代码", "板块名称", "雷达标签", "弹性定性", "成分中位ATR%", "QMT达标股数",
+        "当日%", "5日%", "20日%", "40日%", "60日%", "距MA20%", "MA20>MA60",
+        "跌日抗跌超额%", "抗跌排名", "20D夏普", "夏普排名", "资金份额5/60", "当日净流(亿)", "5日净流(亿)",
+        "领涨股", "高弹性核心代表股(额≥5亿·ATR≥4.5%)",
+    ]
+    mtr = snapshot.get("main_theme_radar") or {}
+    rows = []
+    for r in mtr.get("items") or []:
+        cores = " / ".join(
+            f"{s['name']}({s['ts_code']} 20D{s['ret20']:+.0f}% ATR{s['atr13_pct']:.1f}%)"
+            for s in (r.get("core_stocks") or [])[:4]
+        ) or "—"
+        rows.append([
+            r.get("kind"), r.get("ts_code"), r.get("name"),
+            "、".join(r.get("radar_tags") or []) or "—",
+            r.get("elasticity_tag"), r.get("median_atr_pct"), r.get("qmt_eligible_count"),
+            r.get("pct_today"), r.get("ret5"), r.get("ret20"), r.get("ret40"), r.get("ret60"),
+            r.get("dist_ma20"), bool(r.get("ma20_gt_ma60")),
+            r.get("down_ex20"), r.get("down_ex20_rank"), r.get("sharpe20"), r.get("sharpe20_rank"),
+            r.get("share_5_60"), r.get("inflow_yi"), r.get("inflow5_yi"),
+            r.get("leading") or "—", cores,
+        ])
+    return "20_真主线双雷达", headers, rows
+
+
+def _confluence_sheet(snapshot: dict) -> tuple[str, list[str], list[list]]:
+    headers = [
+        "层级", "分档", "一致分", "代码", "名称", "所属行业", "20日均额(亿)",
+        "收盘价", "当日%", "当日回落%", "距MA20%", "量比VR20", "跌日抗跌/命中", "RS60/夏普",
+        "ATR13%/波动", "支柱详情", "多源交集标签", "风险/执行提示",
+    ]
+    cf = snapshot.get("confluence") or {}
+    rows: list[list] = []
+    mkt = cf.get("market") or {}
+    if mkt:
+        dims = " | ".join(f"{d.get('name')}:{d.get('state')}({d.get('vote'):+d})" for d in (mkt.get("dimensions") or []))
+        rows.append([
+            "市场环境", mkt.get("label"), mkt.get("score"), "MARKET", mkt.get("a4_label"), "全市场",
+            None, None, None, None, None, None, None, None, None, dims,
+            (mkt.get("context") or {}).get("nhnl_state") or "—",
+            mkt.get("action") or "—",
+        ])
+    for r in (cf.get("sectors") or {}).get("items") or []:
+        p = r.get("pillars") or {}
+        ptxt = " ".join(
+            f"{lbl}{'✓' if p.get(k) else '·'}"
+            for k, lbl in (("p1_mom", "动"), ("p2_vol_trend", "稳"), ("p3_not_hot", "非热"), ("p4_bottom_up", "底"))
+        )
+        rows.append([
+            "行业4维", r.get("tier"), f"{r.get('score')}/4", r.get("ts_code"), r.get("name"),
+            f"多头{r.get('bull_count')}/{r.get('member_count')}({r.get('bull_breadth_pct')}%)",
+            None, None, r.get("pct_today"), None, r.get("dist_ma20"), r.get("share_5_60"),
+            r.get("down_ex20"), r.get("sharpe20"), r.get("std20"), ptxt,
+            "、".join(x for x in (r.get("elasticity_tag"), r.get("val_tag")) if x) or "—",
+            "强一致行业" if r.get("score") == 4 else "次选观察",
+        ])
+    for r in (cf.get("stocks") or {}).get("items") or []:
+        p = r.get("pillars") or {}
+        ptxt = " ".join(
+            f"{lbl}{'✓' if p.get(k) else '·'}"
+            for k, lbl in (("p1_sector", "行"), ("p2_structure", "构"), ("p3_resil", "韧"), ("p4_ma_nest", "均"), ("p5_vol_fit", "波"))
+        )
+        rows.append([
+            "个股5柱", r.get("tier"), f"{r.get('score')}/5", r.get("ts_code"), r.get("name"), r.get("industry"),
+            r.get("amt20_yi"), r.get("close"), r.get("pct_chg"), r.get("fade_1d_pct"), r.get("dist_ma20"), r.get("vr20"),
+            r.get("dn_hits"), r.get("rs60"), r.get("atr13_pct"), ptxt,
+            "、".join(r.get("tags") or []) or "—", r.get("exec_note") or "—",
+        ])
+    avoid = cf.get("avoid") or {}
+    for b in (avoid.get("blackhole") or []):
+        rows.append([
+            "黑洞回避", "失血破位", "回避", b.get("ts_code"), b.get("name"), b.get("kind"),
+            None, None, b.get("ret5"), None, b.get("ret20"), b.get("share_5_60"),
+            b.get("down_ex20"), None, None, b.get("theme_stage") or "失血破位",
+            f"多头{b.get('bull_count')}/{b.get('member_count')}" if b.get("member_count") else "—",
+            "未来2周禁接飞刀",
+        ])
+    for t in (avoid.get("hot_stock_traps") or []):
+        rows.append([
+            "热门排雷", t.get("trap_label"), "禁追", t.get("ts_code"), t.get("name"), t.get("industry"),
+            None, None, None, t.get("fade_1d_pct"), t.get("dist_ma20"), None,
+            None, t.get("ret20"), t.get("atr13_pct"), "、".join(t.get("sources") or []),
+            t.get("trap_label"), "看板热但过热/长上影，等回踩勿追高",
+        ])
+    return "21_多方一致验证", headers, rows
+
+
 def export_combined_workbook(snapshot: dict, output_path: Path) -> Path:
     sheets = [
         _control_sheet(snapshot),
@@ -637,6 +726,10 @@ def export_combined_workbook(snapshot: dict, output_path: Path) -> Path:
         sheets.append(_trend_breakout_sheet(snapshot))
     if snapshot.get("four_red"):
         sheets.append(_four_red_sheet(snapshot))
+    if snapshot.get("main_theme_radar"):
+        sheets.append(_main_theme_radar_sheet(snapshot))
+    if snapshot.get("confluence"):
+        sheets.append(_confluence_sheet(snapshot))
     write_xlsx(output_path, sheets)
     return output_path
 
@@ -648,6 +741,8 @@ def export_four_workbooks(snapshot: dict, output_dir: Path) -> list[Path]:
         _board_sheet(snapshot, "概念", "概念板块"),
         _theme_sheet(snapshot),
     ]
+    if snapshot.get("main_theme_radar"):
+        board_sheets.append(_main_theme_radar_sheet(snapshot))
     sectors = snapshot.get("sectors") or {}
     if any((sectors.get(k) or {}).get("new_items") is not None for k in ("概念", "题材")):
         board_sheets.append(_short_history_boards_sheet(snapshot))

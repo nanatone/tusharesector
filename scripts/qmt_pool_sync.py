@@ -8,6 +8,12 @@ import json
 from pathlib import Path
 import re
 
+try:
+    from scripts import cache_store, main_theme_radar
+except ImportError:
+    import cache_store
+    import main_theme_radar
+
 ROOT = Path(__file__).resolve().parents[1]
 CODE_RE = re.compile(r"[0-9]{6}\.(?:SH|SZ|BJ)")
 
@@ -213,11 +219,168 @@ def build_blindspot_report(
     }
 
 
+def _load_local_recent_daily(cache_dir: Path, limit_days: int = 25) -> tuple[list[str], dict[str, dict[str, list[float]]]]:
+    folder = cache_dir / "daily"
+    if not folder.exists():
+        return [], {}
+    days = sorted(p.name.removesuffix(".json.gz") for p in folder.glob("*.json.gz"))[-limit_days:]
+    out: dict[str, dict[str, list[float]]] = {}
+    for d in days:
+        rec = cache_store.load_daily_day(d, cache_dir=cache_dir)
+        if rec:
+            out[d] = rec
+    return sorted(out.keys()), out
+
+
+def build_radar_pool_suggestions(
+    snapshot: dict,
+    qmt_codes: set[str],
+    qmt_sectors: dict[str, list[str]],
+    *,
+    cache_dir: Path = cache_store.DEFAULT_CACHE_DIR,
+    top_boards: int = 12,
+    max_stocks_per_board: int = 15,
+    min_stocks_per_board: int = 5,
+    min_atr_pct: float = main_theme_radar.MIN_ATR_PCT,
+    min_amt20_yi: float = main_theme_radar.MIN_AMT20_YI,
+) -> dict:
+    """Compare main_theme_radar Top high-elasticity boards against local QMT C11 pool & build clean 8~15 stock snippets."""
+    mtr = snapshot.get("main_theme_radar") or {}
+    items = mtr.get("items") or []
+    regime = mtr.get("regime") or {}
+    trade_day = str(snapshot.get("trade_date") or "").replace("-", "")
+    if not items:
+        return {"regime": regime, "boards": [], "new_codes": [], "pool_snippet": "", "sector_snippet": ""}
+
+    # Pick top active-regime high-elasticity boards (excluding overheat & bleeding)
+    a4_weak = bool(regime.get("a4_weak", True))
+    cands = [
+        r for r in items
+        if r.get("high_elasticity")
+        and int(r.get("qmt_eligible_count") or 0) >= min_stocks_per_board
+        and not r.get("is_overheat")
+        and not r.get("is_bleeding")
+        and (
+            (a4_weak and (r.get("is_bear_resilience") or r.get("is_wave2_golden")))
+            or ((not a4_weak) and (r.get("is_bull_sharpe") or r.get("is_wave2_golden")))
+        )
+    ]
+    if a4_weak:
+        cands.sort(key=lambda r: (
+            0 if (r.get("is_bear_resilience") and r.get("is_wave2_golden")) else (1 if r.get("is_bear_resilience") else 2),
+            -(r.get("down_ex20") if r.get("down_ex20") is not None else -1e9),
+            r.get("ts_code") or "",
+        ))
+    else:
+        cands.sort(key=lambda r: (
+            -(r.get("sharpe20") if r.get("sharpe20") is not None else -1e9),
+            r.get("ts_code") or "",
+        ))
+    picked = cands[:top_boards]
+
+    # Load local cached dc_member + recent 25D daily OHLCV for exact 8~15 core-stock selection (0 API calls!)
+    mem_payload = (
+        cache_store.load_dc_member_day(trade_day, cache_dir=cache_dir)
+        or cache_store.load_latest_dc_member(cache_dir=cache_dir)
+        or {}
+    )
+    board_members = mem_payload.get("members") or {}
+    cached_member_names = mem_payload.get("names") or {}
+    days_local, ohlc_local = _load_local_recent_daily(cache_dir, limit_days=25)
+    # Build stock_basic_map from cached dc_member names + snapshot items + core_stocks
+    stock_names: dict[str, dict] = {}
+    for c, nm in cached_member_names.items():
+        if nm:
+            stock_names[c] = {"name": str(nm), "industry": ""}
+    for r in items:
+        for cs in r.get("core_stocks") or []:
+            stock_names.setdefault(cs["ts_code"], {"name": cs["name"], "industry": r.get("name", "")})
+    for sec_key in ("candidates", "resilience", "trend_breakout", "four_red"):
+        for r in (snapshot.get(sec_key) or {}).get("items") or []:
+            c = str(r.get("ts_code") or "").upper()
+            if c and r.get("name"):
+                stock_names.setdefault(c, {"name": r["name"], "industry": str(r.get("industry") or "")})
+    # Only fall back to code-as-name if cache lacks names (legacy format)
+    if ohlc_local and days_local and not cached_member_names:
+        for mlist in board_members.values():
+            for c in mlist:
+                stock_names.setdefault(c, {"name": c, "industry": ""})
+    stock_stats = main_theme_radar.compute_stock_elasticity_map(days_local, ohlc_local, stock_names) if days_local else {}
+
+    board_reports: list[dict] = []
+    all_new_codes: list[str] = []
+    sector_lines: list[str] = []
+    for b in picked:
+        bcode = b["ts_code"]
+        bname = b["name"]
+        members = board_members.get(bcode) or []
+        if members and stock_stats:
+            cores, qmt_cnt, med_atr, _mc = main_theme_radar.select_board_core_stocks(
+                members, stock_stats, min_atr_pct=min_atr_pct, min_amt20_yi=min_amt20_yi, limit=max_stocks_per_board,
+            )
+            core_codes = [c["ts_code"] for c in cores if c.get("qmt_ok")]
+        else:
+            cores = b.get("core_stocks") or []
+            core_codes = [c["ts_code"] for c in cores if c.get("qmt_ok")]
+            qmt_cnt = b.get("qmt_eligible_count") or len(core_codes)
+            med_atr = b.get("median_atr_pct")
+
+        if len(core_codes) < min_stocks_per_board:
+            continue
+        core_set = set(core_codes)
+        in_pool = [c for c in core_codes if c in qmt_codes]
+        missing_codes = [c for c in core_codes if c not in qmt_codes]
+        cov_pct = round(100.0 * len(in_pool) / len(core_codes), 1) if core_codes else 0.0
+
+        # Find best overlapping existing QMT sector
+        best_sec, best_ov = "", 0
+        for sname, scodes in qmt_sectors.items():
+            ov = len(core_set & set(scodes))
+            if ov > best_ov:
+                best_ov = ov
+                best_sec = sname
+
+        is_blindspot = cov_pct < 50.0
+        for c in missing_codes:
+            if c not in all_new_codes:
+                all_new_codes.append(c)
+        tag = f"  # [覆盖{cov_pct:.0f}% · 近似已有:{best_sec}({best_ov}只)]" if best_sec else f"  # [全盲区新主线 · 覆盖{cov_pct:.0f}%]"
+        sector_lines.append(f"{bname}|{','.join(core_codes)}{tag}")
+        board_reports.append({
+            "ts_code": bcode,
+            "name": bname,
+            "kind": b.get("kind"),
+            "radar_tags": b.get("radar_tags") or [],
+            "down_ex20": b.get("down_ex20"),
+            "sharpe20": b.get("sharpe20"),
+            "dist_ma20": b.get("dist_ma20"),
+            "share_5_60": b.get("share_5_60"),
+            "median_atr_pct": med_atr,
+            "qmt_eligible_count": qmt_cnt,
+            "selected_count": len(core_codes),
+            "coverage_pct": cov_pct,
+            "is_blindspot": is_blindspot,
+            "closest_qmt_sector": best_sec,
+            "closest_overlap": best_ov,
+            "missing_codes": missing_codes,
+            "core_codes": core_codes,
+        })
+
+    return {
+        "regime": regime,
+        "boards": board_reports,
+        "new_codes": all_new_codes,
+        "pool_snippet": format_r105_pool_snippet(all_new_codes),
+        "sector_snippet": "\n".join(sector_lines),
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="本地比对 QMT R10_5 股票池盲区并生成增量扩池片段（纯本地，不上传）")
     parser.add_argument("--qmt-config", type=Path, required=True, help="QMT R10_5 配置发布脚本路径（GBK/UTF-8）")
     parser.add_argument("--snapshot", type=Path, default=ROOT / "site" / "data" / "snapshot.json")
     parser.add_argument("--include-candidates", action="store_true", help="同时纳入隔日候选 A/B 档盲区")
+    parser.add_argument("--include-radar", action="store_true", help="同时纳入真主线双雷达 Top 板块精纯扩池建议(8~15只/板)")
     parser.add_argument("--min-mv", type=float, default=0.0, help="最低流通市值（亿元）")
     parser.add_argument("--out", type=Path, help="可选：保存增量扩池报告（GBK编码，默认输出到 .cache/qmt_sync/）")
     args = parser.parse_args()
@@ -256,6 +419,32 @@ def main() -> None:
     ])
     if rep["sector_notes"]:
         lines.extend(["", "=== 四、板块归并提示 ===", *rep["sector_notes"]])
+
+    if args.include_radar:
+        rad = build_radar_pool_suggestions(snap, qmt_codes, qmt_sectors)
+        reg = rad.get("regime") or {}
+        lines.extend([
+            "",
+            "=== 五、真主线双雷达 · 精纯板块动态扩池建议（额≥5亿·ATR13%≥4.5%·每板8~15只）===",
+            f"# 当前雷达模式：{reg.get('mode', 'NA')} | {reg.get('label', '')}",
+        ])
+        for i, b in enumerate(rad["boards"], 1):
+            dn = f"{b['down_ex20']:+.2f}%" if b["down_ex20"] is not None else "—"
+            sh = f"{b['sharpe20']:.2f}" if b["sharpe20"] is not None else "—"
+            fl = f"{b['share_5_60']:.2f}x" if b["share_5_60"] is not None else "—"
+            flag = "[★盲区新主线]" if b["is_blindspot"] else f"[已有覆盖{b['coverage_pct']:.0f}%:{b['closest_qmt_sector']}]"
+            lines.append(
+                f"{i:2d}. [{b['kind']}]{b['name']}({b['ts_code']}) {'/'.join(b['radar_tags'])} | "
+                f"跌日超额{dn} · 夏普{sh} · 资金{fl} · 精选{b['selected_count']}只(缺{len(b['missing_codes'])}只) {flag}"
+            )
+        lines.extend([
+            "",
+            "# [雷达新增股票代码片段 — 请先确保全A补数已覆盖以下新票，再粘贴进 R10_5]",
+            rad["pool_snippet"] or "# 雷达精选龙头已全部在现有 QMT 池内",
+            "",
+            "# [雷达精纯板块映射片段 — 单板块严格>=5只，且避免删除当前实盘持仓股]",
+            rad["sector_snippet"] or "# 无满足条件的新增主线板块",
+        ])
 
     report_text = "\n".join(lines) + "\n"
     out_path = args.out or (ROOT / ".cache" / "qmt_sync" / f"qmt_blindspot_{str(rep['trade_date']).replace('-', '')}.txt")

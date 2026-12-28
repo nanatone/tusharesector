@@ -112,3 +112,109 @@ def load_vip_quarter(dataset: str, period: str, cache_dir: Path = DEFAULT_CACHE_
 
 def save_vip_quarter(dataset: str, period: str, rows: list[dict], cache_dir: Path = DEFAULT_CACHE_DIR) -> None:
     _atomic_write_gz(cache_dir / "vip_paginated" / f"{dataset}_{period}.json.gz", rows)
+
+
+# ── Per-day Eastmoney dc_daily cache (.cache/dc_daily/YYYYMMDD.json.gz) ───────
+
+def load_dc_daily_day(day: str, cache_dir: Path = DEFAULT_CACHE_DIR) -> dict[str, list[float]] | None:
+    """Return {ts_code: [close, pct_change, amount, turnover_rate]} or None."""
+    data = _read_gz(cache_dir / "dc_daily" / f"{day}.json.gz")
+    return data if isinstance(data, dict) else None
+
+
+def save_dc_daily_day(day: str, records: dict[str, list[float]], cache_dir: Path = DEFAULT_CACHE_DIR) -> None:
+    _atomic_write_gz(cache_dir / "dc_daily" / f"{day}.json.gz", records)
+
+
+def prune_dc_daily_days(keep_days: set[str], cache_dir: Path = DEFAULT_CACHE_DIR) -> None:
+    folder = cache_dir / "dc_daily"
+    if not folder.exists():
+        return
+    for p in folder.glob("*.json.gz"):
+        day = p.name.removesuffix(".json.gz")
+        if day not in keep_days:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+
+# ── Latest Eastmoney dc_member cache (.cache/dc_member/YYYYMMDD.json.gz) ──────
+
+def load_dc_member_day(day: str, cache_dir: Path = DEFAULT_CACHE_DIR) -> dict | None:
+    """Return {'members': {board_code: [con_code, ...]}, 'names': {con_code: name}} or None."""
+    data = _read_gz(cache_dir / "dc_member" / f"{day}.json.gz")
+    if not isinstance(data, dict):
+        return None
+    if "members" in data and isinstance(data["members"], dict):
+        return {
+            "members": data["members"],
+            "names": data.get("names") if isinstance(data.get("names"), dict) else {},
+        }
+    # Graceful fallback for legacy flat {board_code: [codes]} schema
+    return {"members": data, "names": {}}
+
+
+def load_latest_dc_member(cache_dir: Path = DEFAULT_CACHE_DIR) -> dict | None:
+    """Return the most recent cached dc_member payload across any trading day, or None."""
+    folder = cache_dir / "dc_member"
+    if not folder.exists():
+        return None
+    files = sorted(folder.glob("*.json.gz"))
+    for p in reversed(files):
+        day = p.name.removesuffix(".json.gz")
+        loaded = load_dc_member_day(day, cache_dir=cache_dir)
+        if loaded and loaded.get("members"):
+            return loaded
+    return None
+
+
+def save_dc_member_day(
+    day: str,
+    board_members: dict[str, list[str]],
+    stock_names: dict[str, str] | None = None,
+    cache_dir: Path = DEFAULT_CACHE_DIR,
+) -> None:
+    payload = {
+        "members": {str(k): list(v) for k, v in board_members.items()},
+        "names": {str(k): str(v) for k, v in (stock_names or {}).items() if v},
+    }
+    _atomic_write_gz(cache_dir / "dc_member" / f"{day}.json.gz", payload)
+
+
+def prune_dc_member_days(keep_days: set[str], cache_dir: Path = DEFAULT_CACHE_DIR) -> None:
+    folder = cache_dir / "dc_member"
+    if not folder.exists():
+        return
+    for p in folder.glob("*.json.gz"):
+        day = p.name.removesuffix(".json.gz")
+        if day not in keep_days:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+
+
+# ── Per-day Eastmoney dc_concept cache (.cache/dc_concept/YYYYMMDD.json.gz) ───
+
+def load_dc_concept_day(day: str, cache_dir: Path = DEFAULT_CACHE_DIR) -> dict[str, dict] | None:
+    """Return {theme_code: {...}} for a completed historical trading day, or None."""
+    data = _read_gz(cache_dir / "dc_concept" / f"{day}.json.gz")
+    return data if isinstance(data, dict) else None
+
+
+def save_dc_concept_day(day: str, themes: dict[str, dict], cache_dir: Path = DEFAULT_CACHE_DIR) -> None:
+    _atomic_write_gz(cache_dir / "dc_concept" / f"{day}.json.gz", themes)
+
+
+def prune_dc_concept_days(keep_days: set[str], cache_dir: Path = DEFAULT_CACHE_DIR) -> None:
+    folder = cache_dir / "dc_concept"
+    if not folder.exists():
+        return
+    for p in folder.glob("*.json.gz"):
+        day = p.name.removesuffix(".json.gz")
+        if day not in keep_days:
+            try:
+                p.unlink()
+            except OSError:
+                pass

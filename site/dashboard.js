@@ -124,6 +124,12 @@ function renderTableFooter(containerId, shown, matched, total, unitLabel, isExpa
 // UI State
 const state = {
   metric: "breadth",
+  mtrTab: "auto",
+  mtrKind: "all",
+  mtrHighElOnly: false,
+  mtrNoBleed: false,
+  mtrQuery: "",
+  mtrShowAll: false,
   boardCategory: "行业",
   boardSort: "byScore",
   boardStarOnly: false,
@@ -176,6 +182,17 @@ const state = {
   frQuery: "",
   frShowAll: false,
   frBlindspotOnly: false,
+  cfSecTier: "tier4",
+  cfSecHighEl: false,
+  cfSecLowVol: false,
+  cfSecQuery: "",
+  cfSecShowAll: false,
+  cfStkTier: "inst",
+  cfNoMarginRisk: true,
+  cfNoFadeRisk: true,
+  cfStkQuery: "",
+  cfStkShowAll: false,
+  cfBlindspotOnly: false,
 };
 
 const QMT_POOL_STORAGE_KEY = "tusharesector_local_qmt_pool_v1";
@@ -188,6 +205,7 @@ try {
 } catch {}
 let lastFilteredBreakouts = [];
 let lastFilteredFourRed = [];
+let lastFilteredConfluence = [];
 
 let snapshot = null;
 
@@ -691,6 +709,205 @@ function renderEmotion() {
     return tr;
   });
   byId("ladder-rows").replaceChildren(...rows);
+}
+
+// ── 3b. Dual-Regime Main-Theme Radar (东财全市场真主线双雷达) ────────────────
+
+function mtrTagTone(tag) {
+  if (tag === "跌日抗跌") return "tone-up";
+  if (tag === "二波黄金区") return "tone-info";
+  if (tag === "20D夏普强") return "tone-up";
+  if (tag === "短线过热") return "tone-down";
+  if (tag === "资金失血") return "tone-warn";
+  return "tone-neutral";
+}
+
+function renderMainThemeRadar() {
+  const sec = byId("sec-main-radar");
+  const data = snapshot.main_theme_radar;
+  if (!sec) return;
+  if (!data || !Array.isArray(data.items) || !data.items.length) {
+    sec.hidden = true;
+    return;
+  }
+  sec.hidden = false;
+
+  const reg = data.regime || {};
+  const s = data.summary || {};
+  const activeTab = state.mtrTab === "auto" ? (reg.recommended_tab || "bear_resilience") : state.mtrTab;
+  if (state.mtrTab === "auto") {
+    state.mtrTab = activeTab;
+    const btns = [...document.querySelectorAll("[data-mtr-tab]")];
+    const matchBtn = btns.find((b) => b.dataset.mtrTab === activeTab);
+    if (matchBtn) setPressed(btns, matchBtn);
+  }
+
+  byId("mtr-summary").textContent =
+    `全样本 ${s.total ?? data.items.length}（行业 ${s.industry_count ?? 0} / 概念 ${s.concept_count ?? 0} · ${s.history_days ?? 0}日）· 跌日抗跌 ${s.bear_resilience_count ?? 0} · 二波黄金区 ${s.wave2_golden_count ?? 0} · 20D夏普强 ${s.bull_sharpe_count ?? 0} · 过热预警 ${s.overheat_count ?? 0}`;
+
+  const regBar = byId("mtr-regime-bar");
+  const isBearChop = reg.mode === "BEAR_CHOP";
+  const badge = el("span", `badge badge-lg ${isBearChop ? "tone-warn" : "tone-up"}`, isBearChop ? "熊/震荡抗跌模式" : "牛市动量模式");
+  const sh = reg.sh || {};
+  const cyb = reg.cyb || {};
+  const idxInfo = el(
+    "span",
+    "mtr-regime-detail",
+    `上证 MA20/60: ${sh.ma20 ?? "—"} / ${sh.ma60 ?? "—"} · 创指 MA20/60: ${cyb.ma20 ?? "—"} / ${cyb.ma60 ?? "—"} · 近20日大盘跌日 ${reg.down_days_20 ?? 0} 天 · ${reg.label || ""}`,
+  );
+  regBar.replaceChildren(badge, idxInfo);
+
+  const source = data.items;
+  const query = state.mtrQuery.trim().toLowerCase();
+  const filtered = source.filter((r) => {
+    if (state.mtrKind !== "all" && r.kind !== state.mtrKind) return false;
+    if (state.mtrHighElOnly && !r.high_elasticity) return false;
+    if (state.mtrNoBleed && r.is_bleeding) return false;
+    if (activeTab === "bear_resilience" && !r.is_bear_resilience) return false;
+    if (activeTab === "wave2_golden" && !r.is_wave2_golden) return false;
+    if (activeTab === "bull_sharpe" && !r.is_bull_sharpe) return false;
+    if (activeTab === "overheat_warn" && !r.is_overheat) return false;
+    if (query) {
+      const coreText = (r.core_stocks || []).map((c) => `${c.name} ${c.ts_code}`).join(" ");
+      const hay = `${r.name} ${r.ts_code || ""} ${r.leading || ""} ${(r.radar_tags || []).join(" ")} ${coreText}`.toLowerCase();
+      if (!hay.includes(query)) return false;
+    }
+    return true;
+  });
+
+  const sorted = [...filtered].sort((a, b) => {
+    if (activeTab === "bear_resilience") {
+      return numOrNegInf(b.down_ex20) - numOrNegInf(a.down_ex20) || numOrNegInf(b.sharpe20) - numOrNegInf(a.sharpe20);
+    }
+    if (activeTab === "wave2_golden") {
+      const sa = Math.max(numOrNegInf(a.ret60), numOrNegInf(a.ret40));
+      const sb = Math.max(numOrNegInf(b.ret60), numOrNegInf(b.ret40));
+      return sb - sa || numOrNegInf(b.share_5_60) - numOrNegInf(a.share_5_60);
+    }
+    if (activeTab === "bull_sharpe") {
+      return numOrNegInf(b.sharpe20) - numOrNegInf(a.sharpe20) || numOrNegInf(b.ret20) - numOrNegInf(a.ret20);
+    }
+    if (activeTab === "overheat_warn") {
+      return numOrNegInf(b.dist_ma20) - numOrNegInf(a.dist_ma20) || numOrNegInf(b.ret20) - numOrNegInf(a.ret20);
+    }
+    return isBearChop
+      ? numOrNegInf(b.down_ex20) - numOrNegInf(a.down_ex20)
+      : numOrNegInf(b.sharpe20) - numOrNegInf(a.sharpe20);
+  });
+
+  const defaultLimit = 25;
+  const visible = query || state.mtrShowAll ? sorted : sorted.slice(0, defaultLimit);
+
+  renderTableFooter(
+    "mtr-footer",
+    visible.length,
+    sorted.length,
+    source.length,
+    "个东财板块",
+    state.mtrShowAll,
+    Boolean(query),
+    () => {
+      state.mtrShowAll = !state.mtrShowAll;
+      renderMainThemeRadar();
+    },
+    defaultLimit,
+  );
+
+  if (!visible.length) {
+    const tr = el("tr");
+    const td = el("td", "left muted", `当前视角下在 ${source.length} 个东财板块中无匹配项`);
+    td.colSpan = 11;
+    tr.append(td);
+    byId("mtr-rows").replaceChildren(tr);
+    return;
+  }
+
+  const rows = visible.map((r) => {
+    const tr = el("tr");
+
+    // 1) Board name + kind + radar tags
+    const nameTd = tr.insertCell();
+    nameTd.className = "left";
+    const headLine = el("div", "mtr-name-row");
+    headLine.append(el("span", `badge ${r.kind === "行业" ? "tone-info" : "tone-neutral"}`, r.kind));
+    headLine.append(el("strong", "", r.name));
+    nameTd.append(headLine);
+    if (r.radar_tags && r.radar_tags.length) {
+      const tRow = el("div", "tag-row");
+      r.radar_tags.forEach((tg) => tRow.append(el("span", `badge ${mtrTagTone(tg)}`, tg)));
+      nameTd.append(tRow);
+    }
+
+    // 2) Elasticity tag + median ATR + QMT count
+    const elTd = tr.insertCell();
+    elTd.className = "left";
+    const elTone = r.high_elasticity ? "tone-up" : (r.member_count > 0 ? "tone-neutral" : "tone-warn");
+    elTd.append(el("span", `badge ${elTone}`, r.elasticity_tag || "—"));
+    const atrTxt = r.median_atr_pct !== null && r.median_atr_pct !== undefined ? `中位${fmt1.format(r.median_atr_pct)}%` : "—";
+    elTd.append(el("span", "cell-sub", `${atrTxt} · 达标${r.qmt_eligible_count ?? 0}只`));
+
+    // 3) Down-day excess + rank
+    const dnTd = tr.insertCell();
+    dnTd.className = changeClass(r.down_ex20 || 0);
+    dnTd.append(el("strong", "", signedPct(r.down_ex20, 2)));
+    if (r.down_ex20_rank) dnTd.append(el("span", "cell-sub", `#${r.down_ex20_rank}`));
+
+    // 4) 20D Sharpe + rank
+    const shTd = tr.insertCell();
+    shTd.className = changeClass(r.sharpe20 || 0);
+    shTd.append(el("strong", "", r.sharpe20 !== null && r.sharpe20 !== undefined ? fmt2.format(r.sharpe20) : "—"));
+    if (r.sharpe20_rank) shTd.append(el("span", "cell-sub", `#${r.sharpe20_rank}`));
+
+    // 5) Capital share 5/60
+    const flTd = tr.insertCell();
+    const s560 = r.share_5_60;
+    if (s560 !== null && s560 !== undefined) {
+      flTd.className = s560 >= 1.2 ? "up" : (s560 < 0.9 ? "down" : "");
+      flTd.textContent = `${fmt2.format(s560)}x`;
+    } else {
+      flTd.textContent = "—";
+    }
+
+    // 6) Dist MA20
+    const dmTd = tr.insertCell();
+    dmTd.className = r.dist_ma20 > 6 ? "down" : (r.dist_ma20 >= 0 ? "up" : "");
+    dmTd.append(el("span", "", signedPct(r.dist_ma20, 1)));
+    dmTd.append(el("span", "cell-sub", r.ma20_gt_ma60 ? "M20>60" : "M20≤60"));
+
+    // 7-9) Today / 20D / 60D
+    for (const val of [r.pct_today, r.ret20, r.ret60]) {
+      const td = tr.insertCell();
+      td.className = changeClass(val || 0);
+      td.textContent = signedPct(val, 1);
+    }
+
+    // 10) 5D Net Inflow
+    const mfTd = tr.insertCell();
+    mfTd.className = changeClass(r.inflow5_yi || 0);
+    mfTd.textContent = signedNum(r.inflow5_yi, 1);
+
+    // 11) Core QMT-grade stocks
+    const coreTd = tr.insertCell();
+    coreTd.className = "left mtr-core-cell";
+    const cores = r.core_stocks || [];
+    if (cores.length) {
+      cores.slice(0, 4).forEach((cs) => {
+        const chip = el(
+          "span",
+          `chip ${cs.qmt_ok ? "tone-info" : "tone-neutral"}`,
+          `${cs.name} 20日${signedPct(cs.ret20, 1)}·ATR${fmt1.format(cs.atr13_pct)}%`,
+        );
+        chip.title = `${cs.ts_code} ${cs.name} | 当日 ${signedPct(cs.pct_chg, 1)} | 20日 ${signedPct(cs.ret20, 1)} | ATR13% ${fmt2.format(cs.atr13_pct)}% | 20日均额 ${fmt1.format(cs.amt20_yi)}亿`;
+        coreTd.append(chip);
+      });
+    } else if (r.leading) {
+      coreTd.append(r.leading, " ", el("span", changeClass(r.leading_pct || 0), signedPct(r.leading_pct, 1)));
+    } else {
+      coreTd.textContent = "—";
+    }
+    return tr;
+  });
+  byId("mtr-rows").replaceChildren(...rows);
 }
 
 // ── 4. DC Boards (行业 / 概念 — Full-Sample Client-Side Search & Sort) ────────
@@ -2716,6 +2933,422 @@ function renderPeerLookup() {
 
 byId("peer-query").addEventListener("input", renderPeerLookup);
 
+function renderConfluence() {
+  const sec = byId("sec-confluence");
+  const cf = snapshot.confluence;
+  if (!cf || !sec) {
+    if (sec) sec.hidden = true;
+    return;
+  }
+  sec.hidden = false;
+
+  const mkt = cf.market || {};
+  const secData = cf.sectors || {};
+  const stkData = cf.stocks || {};
+  const secSum = secData.summary || {};
+  const stkSum = stkData.summary || {};
+
+  byId("cf-summary").textContent =
+    `市场 ${mkt.label || "—"} (${signedNum(mkt.score, 0)}) · 行业4柱满贯 ${secSum.tier4_count ?? 0} 个 · ` +
+    `个股5柱满贯 ${stkSum.tier5_count ?? 0} 只 / 回踩共振 ${stkSum.pullback_count ?? 0} 只（≥${stkSum.inst_liq_threshold_yi ?? 5}亿）`;
+
+  // ── Block 1: Market 3-Dimension Confluence ──
+  const mBadge = byId("cf-mkt-badge");
+  mBadge.textContent = mkt.label || "—";
+  mBadge.className = `badge badge-lg tone-${mkt.tone || "neutral"}`;
+  byId("cf-mkt-score").textContent = `三方一致分 ${signedNum(mkt.score, 0)} / ±3`;
+  const mMode = byId("cf-mkt-mode");
+  mMode.textContent = mkt.a4_label || "—";
+  mMode.className = `badge ${mkt.a4_weak ? "tone-warn" : "tone-up"}`;
+  byId("cf-mkt-action").textContent = mkt.action || "—";
+  byId("cf-mkt-evidence").textContent = mkt.evidence || "";
+  const guideEl = byId("cf-pool-guide");
+  if (guideEl) {
+    if (mkt.pool_guide) {
+      guideEl.textContent = mkt.pool_guide;
+      guideEl.className = `cf-pool-guide ${mkt.hard_gate_blocked ? "tone-block" : ""}`;
+      guideEl.hidden = false;
+    } else {
+      guideEl.hidden = true;
+    }
+  }
+
+  const dimCards = (mkt.dimensions || []).map((d) => {
+    const card = el("div", "cf-dim-card");
+    const top = el("div", "cf-dim-top");
+    const voteTone = d.vote > 0 ? "tone-up" : (d.vote < 0 ? "tone-down" : "tone-warn");
+    top.append(
+      el("span", "", d.name || ""),
+      el("span", `badge ${voteTone}`, `${d.state || "—"} (${d.vote > 0 ? "+1" : d.vote})`),
+    );
+    const link = el("a", "cf-dim-link", "去看板核对 ↓");
+    link.href = d.link || "#sec-control";
+    card.append(top, el("div", "cf-dim-detail", d.detail || "—"), link);
+    return card;
+  });
+  byId("cf-mkt-dims").replaceChildren(...dimCards);
+
+  const ctx = mkt.context || {};
+  const ctxPills = [
+    `全A站MA20: ${ctx.stock_above_ma20_pct !== null && ctx.stock_above_ma20_pct !== undefined ? `${fmt1.format(ctx.stock_above_ma20_pct)}%` : "—"}`,
+    `NHNL250: ${ctx.nhnl_state || "—"} (${ctx.nhnl_250 !== null && ctx.nhnl_250 !== undefined ? signedNum(ctx.nhnl_250, 0) : "—"})`,
+    `总控: ${ctx.control_regime || "—"} (分 ${ctx.control_score ?? "—"} · 仓限 ${ctx.max_exposure_pct ?? "—"}%)`,
+    `风格雷达: ${ctx.style_judgement || "—"}`,
+    `两融高危: ${ctx.margin_risk_count ?? "—"} 只`,
+  ];
+  byId("cf-mkt-context").replaceChildren(...ctxPills.map((t) => el("span", "cf-context-pill", t)));
+
+  // ── Block 2: Industry 4-Pillar Confluence ──
+  const allSectors = secData.items || [];
+  // Auto-fallback to 3~4 pillars if 4/4 is empty on initial default
+  if (state.cfSecTier === "tier4" && (secSum.tier4_count ?? 0) === 0 && (secSum.tier3_count ?? 0) > 0) {
+    state.cfSecTier = "tier34";
+    const btns = [...document.querySelectorAll("[data-cf-sec-tier]")];
+    const targetBtn = btns.find((b) => b.dataset.cfSecTier === "tier34");
+    if (targetBtn) setPressed(btns, targetBtn);
+  }
+  byId("cf-sec-summary").textContent =
+    `有效东财行业(≥5股) ${secSum.total_industries ?? 0} 个 · 4柱满贯 ${secSum.tier4_count ?? 0} · 3柱准一致 ${secSum.tier3_count ?? 0}`;
+
+  const secQ = state.cfSecQuery.trim().toLowerCase();
+  const filtSecs = allSectors.filter((r) => {
+    if (state.cfSecTier === "tier4" && r.score !== 4) return false;
+    if (state.cfSecTier === "tier34" && !(r.score >= 3 && r.pillars?.p3_not_hot)) return false;
+    if (state.cfSecHighEl && !r.high_elasticity) return false;
+    if (state.cfSecLowVol && r.high_elasticity) return false;
+    if (secQ) {
+      const cores = (r.core_stocks || []).map((s) => `${s.name} ${s.ts_code}`).join(" ");
+      const hay = `${r.name} ${r.ts_code} ${r.tier} ${r.val_tag || ""} ${r.elasticity_tag || ""} ${cores}`.toLowerCase();
+      if (!hay.includes(secQ)) return false;
+    }
+    return true;
+  });
+
+  const secLimit = 15;
+  const visSecs = secQ || state.cfSecShowAll ? filtSecs : filtSecs.slice(0, secLimit);
+  renderTableFooter(
+    "cf-sec-footer",
+    visSecs.length,
+    filtSecs.length,
+    allSectors.length,
+    "个一致行业",
+    state.cfSecShowAll,
+    Boolean(secQ),
+    () => {
+      state.cfSecShowAll = !state.cfSecShowAll;
+      renderConfluence();
+    },
+    secLimit,
+  );
+
+  if (!visSecs.length) {
+    const tr = el("tr");
+    const td = el("td", "left muted", "当前筛选条件下暂无符合的 4 维一致行业（可切换至「3~4柱一致」或取消高弹性勾选）");
+    td.colSpan = 7;
+    tr.append(td);
+    byId("cf-sec-rows").replaceChildren(tr);
+  } else {
+    const secTrs = visSecs.map((r) => {
+      const tr = el("tr");
+      const nameTd = tr.insertCell();
+      nameTd.append(el("strong", "", r.name));
+      if (r.val_tag) {
+        nameTd.append(" ", el("span", `badge tone-${r.val_tone || "neutral"}`, r.val_tag));
+      }
+      nameTd.append(el("span", "cell-sub", `${r.ts_code} · 今日 ${signedPct(r.pct_today)} · 20日 ${signedPct(r.ret20, 1)}`));
+
+      const pilTd = tr.insertCell();
+      pilTd.className = "left";
+      const tierTone = r.score === 4 ? "tone-up" : (r.pillars?.p3_not_hot ? "tone-info" : "tone-warn");
+      pilTd.append(el("span", `badge ${tierTone}`, r.tier), " ");
+      const pWrap = el("span", "cf-pillars");
+      const pDefs = [
+        ["p1_mom", "动", mkt.a4_weak ? "跌日抗跌超额前25%" : "20D夏普前15%"],
+        ["p2_vol_trend", "稳", mkt.a4_weak ? "20日波动率低35%分位" : "MA20≥MA60且资金不失血"],
+        ["p3_not_hot", "非热", mkt.a4_weak ? "距MA20≤2.5%防追高" : "距MA20≤6%未过热"],
+        ["p4_bottom_up", "底", "自下而上多头成分占比前25%"],
+      ];
+      pDefs.forEach(([k, lbl, tip]) => {
+        const ok = Boolean(r.pillars?.[k]);
+        const cls = ok ? "cf-p on" : (k === "p3_not_hot" ? "cf-p hot-fail" : "cf-p");
+        const pill = el("span", cls, lbl);
+        pill.title = `${tip}: ${ok ? "通过" : "未通过"}`;
+        pWrap.append(pill);
+      });
+      pilTd.append(pWrap);
+
+      const momTd = tr.insertCell();
+      momTd.append(
+        el("strong", changeClass(r.down_ex20 || 0), `跌超 ${signedPct(r.down_ex20)}`),
+        el("span", "cell-sub", `夏普 ${r.sharpe20 !== null && r.sharpe20 !== undefined ? fmt2.format(r.sharpe20) : "—"}`),
+      );
+
+      const volTd = tr.insertCell();
+      volTd.append(
+        el("span", "", `波动 ${r.std20 !== null && r.std20 !== undefined ? `${fmt2.format(r.std20)}%` : "—"}`),
+        el("span", "cell-sub", `距MA20 ${signedPct(r.dist_ma20, 1)}`),
+      );
+
+      const buTd = tr.insertCell();
+      buTd.append(
+        el("strong", (r.bull_breadth_pct || 0) >= 10 ? "up" : "", r.bull_breadth_pct !== null && r.bull_breadth_pct !== undefined ? `${fmt1.format(r.bull_breadth_pct)}%` : "—"),
+        el("span", "cell-sub", `多头 ${r.bull_count ?? 0} / ${r.member_count ?? 0} 股`),
+      );
+
+      const elTd = tr.insertCell();
+      elTd.append(
+        el("span", `badge ${r.high_elasticity ? "tone-info" : "tone-neutral"}`, r.elasticity_tag || "—"),
+        el("span", "cell-sub", `份额5/60 ${r.share_5_60 !== null && r.share_5_60 !== undefined ? `${fmt2.format(r.share_5_60)}x` : "—"}`),
+      );
+
+      const coreTd = tr.insertCell();
+      coreTd.className = "left";
+      const cores = (r.core_stocks || []).slice(0, 3);
+      if (cores.length) {
+        cores.forEach((cs) => {
+          const chip = el("span", `chip ${cs.qmt_ok ? "tone-info" : "tone-neutral"}`, `${cs.name} 20日${signedPct(cs.ret20, 1)}`);
+          chip.title = `${cs.ts_code} ${cs.name} | 当日 ${signedPct(cs.pct_chg, 2)} | 20日累计 ${signedPct(cs.ret20, 2)} | ATR13% ${fmt2.format(cs.atr13_pct)}% | 20日均额 ${fmt1.format(cs.amt20_yi)}亿`;
+          coreTd.append(chip, " ");
+        });
+      } else {
+        coreTd.append(el("span", "muted", "—"));
+      }
+      return tr;
+    });
+    byId("cf-sec-rows").replaceChildren(...secTrs);
+  }
+
+  // ── Block 2b: Consensus Avoid (Blackhole + Overheat/Crowded boards) ──
+  const avoidData = cf.avoid || {};
+  const bhList = avoidData.blackhole || [];
+  const ohList = avoidData.overheat || [];
+  const avoidWrap = byId("cf-avoid-wrap");
+  if (avoidWrap) {
+    if (bhList.length || ohList.length) {
+      avoidWrap.hidden = false;
+      const bhEl = byId("cf-avoid-blackhole");
+      if (bhList.length) {
+        bhEl.replaceChildren(...bhList.map((b) => {
+          const pill = el("span", "cf-avoid-pill danger");
+          const stageTxt = b.theme_stage ? `·${b.theme_stage}` : "";
+          const buTxt = b.member_count ? ` · 多头${b.bull_count}/${b.member_count}` : "";
+          pill.textContent = `[${b.kind}]${b.name} 20日${signedPct(b.ret20, 1)} · 资金${fmt2.format(b.share_5_60)}x${stageTxt}`;
+          pill.title = `${b.ts_code} ${b.name} | 5日 ${signedPct(b.ret5, 1)} | 20日 ${signedPct(b.ret20, 1)} | 跌日超额 ${signedPct(b.down_ex20, 2)} | 资金5/60 ${fmt2.format(b.share_5_60)}x${buTxt}`;
+          return pill;
+        }));
+      } else {
+        bhEl.replaceChildren(el("span", "muted", "当前无满足全条件失血黑洞板块"));
+      }
+      const ohEl = byId("cf-avoid-overheat");
+      if (ohList.length) {
+        ohEl.replaceChildren(...ohList.map((b) => {
+          const pill = el("span", "cf-avoid-pill warn");
+          pill.textContent = `[${b.kind}]${b.name} 20日${signedPct(b.ret20, 1)} · 乖离${signedPct(b.dist_ma20, 1)} (${b.risk_note})`;
+          pill.title = `${b.ts_code} ${b.name} | 20日 ${signedPct(b.ret20, 1)} | 距MA20 ${signedPct(b.dist_ma20, 1)} | 资金5/60 ${b.share_5_60 !== null && b.share_5_60 !== undefined ? `${fmt2.format(b.share_5_60)}x` : "—"}`;
+          return pill;
+        }));
+      } else {
+        ohEl.replaceChildren(el("span", "muted", "当前无明显过热/拥挤追高板块"));
+      }
+    } else {
+      avoidWrap.hidden = true;
+    }
+  }
+
+  // ── Block 3: Stock 5-Pillar Pure-Daily Confluence ──
+  const allStocks = stkData.items || [];
+  const hasPool = Boolean(localQmtPool && localQmtPool.codes.size > 0);
+  const instStocks = allStocks.filter((r) => r.inst_liq);
+  const blindspotTotal = hasPool ? instStocks.filter((r) => !localQmtPool.codes.has(r.ts_code)).length : 0;
+
+  byId("cf-stk-summary").textContent =
+    `日成交≥2亿扫描 ${fmtInt.format(stkSum.scanned_liquid ?? 0)} 股 · 精选 ${stkSum.total ?? allStocks.length} 只` +
+    (hasPool ? ` · 高流动QMT池外盲区 ${blindspotTotal} / ${instStocks.length} 只` : "");
+
+  const qStatus = byId("cf-qmt-status");
+  const blindWrap = byId("cf-blindspot-wrap");
+  if (hasPool) {
+    qStatus.textContent = `已载入本机池（${localQmtPool.codes.size} 只）· 高流动一致盲区 ${blindspotTotal} / ${instStocks.length} 只`;
+    blindWrap.hidden = false;
+  } else {
+    qStatus.textContent = "未导入 QMT 池（纯本机解析，绝不上传）";
+    blindWrap.hidden = true;
+    state.cfBlindspotOnly = false;
+    const cb = byId("cf-blindspot-only");
+    if (cb) cb.checked = false;
+  }
+
+  const stkKpiDefs = [
+    ["5柱满贯 (≥5亿)", stkSum.tier5_count ?? 0, true],
+    ["4~5柱回踩/蓄势 (≥5亿)", stkSum.pullback_count ?? 0, true],
+    ["4柱强一致 (≥5亿)", stkSum.tier4_count ?? 0, false],
+    ["中小盘一致 (2~5亿)", stkSum.small_liq_count ?? 0, false],
+  ];
+  byId("cf-stk-kpis").replaceChildren(...stkKpiDefs.map(([lbl, val, hi]) => {
+    const box = el("div", "kpi-mini");
+    box.append(el("span", "", lbl), el("strong", hi && val > 0 ? "up" : "", fmtInt.format(val)));
+    return box;
+  }));
+
+  const topInds = (stkSum.top_industries || []).map((t) => {
+    const chip = el("span", "watch-item");
+    chip.append(el("strong", "", t.name), ` ${t.count}只`);
+    return chip;
+  });
+  const indBox = byId("cf-top-industries");
+  indBox.hidden = topInds.length === 0;
+  indBox.replaceChildren(el("span", "muted", "高流动一致股集中行业："), ...topInds);
+
+  const stkQ = state.cfStkQuery.trim().toLowerCase();
+  const filtStocks = allStocks.filter((r) => {
+    if (state.cfStkTier === "inst" && !r.inst_liq) return false;
+    if (state.cfStkTier === "tier5" && r.tier !== "5柱满贯") return false;
+    if (state.cfStkTier === "pullback" && !(r.inst_liq && (r.pb18 || r.plat18))) return false;
+    if (state.cfNoMarginRisk && r.margin_risk) return false;
+    if (state.cfNoFadeRisk && r.fade_risk) return false;
+    if (hasPool && state.cfBlindspotOnly && localQmtPool.codes.has(r.ts_code)) return false;
+    if (stkQ) {
+      const hay = `${r.name} ${r.ts_code} ${r.industry || ""} ${r.tier} ${(r.tags || []).join(" ")} ${r.margin_risk || ""} ${leaderNote(r.ts_code)}`.toLowerCase();
+      if (!hay.includes(stkQ)) return false;
+    }
+    return true;
+  });
+
+  lastFilteredConfluence = filtStocks;
+
+  const stkLimit = 25;
+  const visStocks = stkQ || state.cfStkShowAll ? filtStocks : filtStocks.slice(0, stkLimit);
+  renderTableFooter(
+    "cf-stk-footer",
+    visStocks.length,
+    filtStocks.length,
+    allStocks.length,
+    "只多方一致股",
+    state.cfStkShowAll,
+    Boolean(stkQ),
+    () => {
+      state.cfStkShowAll = !state.cfStkShowAll;
+      renderConfluence();
+    },
+    stkLimit,
+  );
+
+  if (!visStocks.length) {
+    const tr = el("tr");
+    const td = el("td", "left muted", "当前筛选条件下暂无符合的多方一致标的（可切换分档或取消池外盲区勾选）");
+    td.colSpan = 7;
+    tr.append(td);
+    byId("cf-stk-rows").replaceChildren(tr);
+  } else {
+    const stkTrs = visStocks.map((r) => {
+      const tr = el("tr");
+
+      // 1. Stock + QMT blindspot badge + industry
+      const nameTd = tr.insertCell();
+      nameTd.append(el("strong", "", r.name));
+      if (hasPool) {
+        const inPool = localQmtPool.codes.has(r.ts_code);
+        nameTd.append(" ", el("span", `badge ${inPool ? "tone-neutral" : "tone-warn"}`, inPool ? "已在QMT" : "池外盲区"));
+      }
+      nameTd.append(el("span", "cell-sub", `${r.ts_code}${r.industry ? ` · ${r.industry}` : ""}`));
+      appendLeaderNote(nameTd, r.ts_code);
+
+      // 2. Tier + 5 pillar badges
+      const tierTd = tr.insertCell();
+      tierTd.className = "left";
+      const tTone = r.tier === "5柱满贯" ? "tone-up" : (r.tier === "4~5柱回踩" ? "tone-info" : (r.tier === "4柱强一致" ? "tone-warn" : "tone-neutral"));
+      tierTd.append(el("span", `badge ${tTone}`, r.tier), " ");
+      const pWrap = el("span", "cf-pillars");
+      const pDefs = [
+        ["p1_sector", "行", "所属行业通过牛熊一致筛选"],
+        ["p2_structure", "构", "前复权MA20>60>120上行且非过热"],
+        ["p3_resil", "韧", "近20日双抗跌>=5次 或 RS60>=+15pp"],
+        ["p4_ma_nest", "均", "MA5>=MA10>MA20>MA60多周期嵌套"],
+        ["p5_vol_fit", "波", mkt.a4_weak ? "熊低波(ATR低45%分位且振幅收敛)" : "牛高波(ATR高55%分位且阳阴量比>=1)"],
+      ];
+      pDefs.forEach(([k, lbl, tip]) => {
+        const ok = Boolean(r.pillars?.[k]);
+        const pill = el("span", ok ? "cf-p on" : "cf-p", lbl);
+        pill.title = `${tip}: ${ok ? "通过" : "未通过"}`;
+        pWrap.append(pill);
+      });
+      tierTd.append(pWrap);
+
+      // 3. Price / Pct / Amt20 (+ intraday fade warning if >=2.5%)
+      const pxTd = tr.insertCell();
+      pxTd.append(
+        el("strong", changeClass(r.pct_chg || 0), `${fmt2.format(r.close)} (${signedPct(r.pct_chg)})`),
+        el(
+          "span",
+          "cell-sub",
+          `20日均额 ${fmt1.format(r.amt20_yi)}亿 · 今日 ${fmt1.format(r.amount_yi)}亿` +
+          (r.fade_1d_pct >= 2.5 ? ` · 回落${fmt1.format(r.fade_1d_pct)}%` : ""),
+        ),
+      );
+
+      // 4. Dist MA20 / VR20
+      const maTd = tr.insertCell();
+      maTd.append(
+        el("span", "", `距MA20 ${signedPct(r.dist_ma20, 1)}`),
+        el("span", "cell-sub", `量比 ${r.vr20 !== null && r.vr20 !== undefined ? `${fmt2.format(r.vr20)}x` : "—"} · 距MA5 ${signedPct(r.dist_ma5, 1)}`),
+      );
+
+      // 5. Resilience / RS60 / ATR13%
+      const rsTd = tr.insertCell();
+      rsTd.append(
+        el("span", "", `抗跌 ${r.dn_hits ?? 0}次 · RS60 ${signedNum(r.rs60, 1, "pp")}`),
+        el("span", "cell-sub", `ATR13 ${fmt2.format(r.atr13_pct)}% (分位${fmtInt.format(r.atr_pct_rank ?? 0)}%)`),
+      );
+
+      // 6. Cross-module intersection tags
+      const tagTd = tr.insertCell();
+      tagTd.className = "left";
+      if (r.margin_risk) {
+        tagTd.append(el("span", "badge tone-down", `两融${r.margin_risk}`), " ");
+      }
+      const tags = r.tags || [];
+      if (tags.length) {
+        tags.forEach((tg) => {
+          const tt = tg.includes("高估") ? "tone-warn" : (tg.includes("回踩") || tg.includes("四红") || tg.includes("双低") || tg.includes("FCF") ? "tone-up" : "tone-info");
+          tagTd.append(el("span", `badge ${tt}`, tg), " ");
+        });
+      } else if (!r.margin_risk) {
+        tagTd.append(el("span", "muted", "—"));
+      }
+
+      // 7. Execution hint
+      const exTd = tr.insertCell();
+      exTd.className = "left";
+      exTd.append(el("span", (r.margin_risk || r.fade_risk) ? "badge tone-warn" : "cell-sub", r.exec_note || "—"));
+
+      return tr;
+    });
+    byId("cf-stk-rows").replaceChildren(...stkTrs);
+  }
+
+  // Hot stock anti-chasing trap strip
+  const traps = avoidData.hot_stock_traps || [];
+  const trapWrap = byId("cf-hot-traps-wrap");
+  if (trapWrap) {
+    if (traps.length) {
+      trapWrap.hidden = false;
+      byId("cf-hot-traps").replaceChildren(...traps.map((t) => {
+        const pill = el("span", "cf-avoid-pill warn");
+        pill.textContent = `${t.name}(${t.ts_code.slice(0, 6)}) 20日${signedPct(t.ret20, 0)} · 乖离${signedPct(t.dist_ma20, 1)} · 回落${fmt1.format(t.fade_1d_pct)}% [${t.trap_label}]`;
+        pill.title = `${t.ts_code} ${t.name} (${t.industry || "—"}) | 来源: ${(t.sources || []).join("、")} | ATR13% ${fmt1.format(t.atr13_pct)}%`;
+        return pill;
+      }));
+    } else {
+      trapWrap.hidden = true;
+    }
+  }
+
+  // Methodology honest notes
+  const meth = cf.methodology || {};
+  const mList = [meth.market_6y, meth.sector_4p, meth.stock_5p, meth.avoid_fade].filter(Boolean);
+  byId("cf-method-list").replaceChildren(...mList.map((txt) => el("li", "", txt)));
+}
+
 function render() {
   fillDate("top-date", snapshot.trade_date);
   fillDate("market-date", snapshot.trade_date);
@@ -2725,6 +3358,7 @@ function render() {
   }
   renderDailyLeaders();
   renderControl();
+  renderConfluence();
   renderPeerLookup();
   renderStyleRadar();
   renderIndices();
@@ -2732,6 +3366,7 @@ function render() {
   renderMarketChart();
   renderBreadthMargin();
   renderEmotion();
+  renderMainThemeRadar();
   renderBoards();
   populateThemeAxes();
   renderThemes();
@@ -2753,6 +3388,37 @@ metricBtns.forEach((btn) => btn.addEventListener("click", () => {
   setPressed(metricBtns, btn);
   if (snapshot) renderMarketChart();
 }));
+
+const mtrTabBtns = [...document.querySelectorAll("[data-mtr-tab]")];
+mtrTabBtns.forEach((btn) => btn.addEventListener("click", () => {
+  state.mtrTab = btn.dataset.mtrTab;
+  state.mtrShowAll = false;
+  setPressed(mtrTabBtns, btn);
+  if (snapshot) renderMainThemeRadar();
+}));
+
+const mtrKindBtns = [...document.querySelectorAll("[data-mtr-kind]")];
+mtrKindBtns.forEach((btn) => btn.addEventListener("click", () => {
+  state.mtrKind = btn.dataset.mtrKind;
+  state.mtrShowAll = false;
+  setPressed(mtrKindBtns, btn);
+  if (snapshot) renderMainThemeRadar();
+}));
+
+byId("mtr-high-el-only")?.addEventListener("change", (e) => {
+  state.mtrHighElOnly = e.target.checked;
+  state.mtrShowAll = false;
+  if (snapshot) renderMainThemeRadar();
+});
+byId("mtr-no-bleed")?.addEventListener("change", (e) => {
+  state.mtrNoBleed = e.target.checked;
+  state.mtrShowAll = false;
+  if (snapshot) renderMainThemeRadar();
+});
+byId("mtr-search")?.addEventListener("input", (e) => {
+  state.mtrQuery = e.target.value;
+  if (snapshot) renderMainThemeRadar();
+});
 
 const catBtns = [...document.querySelectorAll("[data-category]")];
 catBtns.forEach((btn) => btn.addEventListener("click", () => {
@@ -3001,6 +3667,7 @@ byId("qmt-pool-file").addEventListener("change", async (e) => {
       localStorage.setItem(QMT_POOL_STORAGE_KEY, JSON.stringify({ name: file.name, codes, updatedAt: localQmtPool.updatedAt }));
     } catch {}
     if (snapshot) {
+      renderConfluence();
       renderTrendBreakout();
       renderFourRed();
     }
@@ -3019,8 +3686,10 @@ byId("qmt-clear-btn").addEventListener("click", () => {
   localQmtPool = null;
   state.tbBlindspotOnly = false;
   state.frBlindspotOnly = false;
+  state.cfBlindspotOnly = false;
   try { localStorage.removeItem(QMT_POOL_STORAGE_KEY); } catch {}
   if (snapshot) {
+    renderConfluence();
     renderTrendBreakout();
     renderFourRed();
   }
@@ -3086,4 +3755,86 @@ byId("fr-copy-r105-sector").addEventListener("click", () => {
 byId("fr-copy-bare").addEventListener("click", () => {
   const codes = [...new Set(lastFilteredFourRed.map((r) => String(r.ts_code || "").slice(0, 6)).filter((c) => /^[0-9]{6}$/.test(c)))];
   copyBreakoutText(codes.join("\n"), `纯6位代码 (${codes.length} 只)`, "fr-copy-status");
+});
+
+// Wire Multi-Source Confluence controls
+const cfSecTierBtns = [...document.querySelectorAll("[data-cf-sec-tier]")];
+cfSecTierBtns.forEach((btn) => btn.addEventListener("click", () => {
+  state.cfSecTier = btn.dataset.cfSecTier;
+  state.cfSecShowAll = false;
+  setPressed(cfSecTierBtns, btn);
+  if (snapshot) renderConfluence();
+}));
+
+byId("cf-sec-high-el")?.addEventListener("change", (e) => {
+  state.cfSecHighEl = e.target.checked;
+  if (state.cfSecHighEl && state.cfSecLowVol) {
+    state.cfSecLowVol = false;
+    const lv = byId("cf-sec-low-vol");
+    if (lv) lv.checked = false;
+  }
+  state.cfSecShowAll = false;
+  if (snapshot) renderConfluence();
+});
+
+byId("cf-sec-low-vol")?.addEventListener("change", (e) => {
+  state.cfSecLowVol = e.target.checked;
+  if (state.cfSecLowVol && state.cfSecHighEl) {
+    state.cfSecHighEl = false;
+    const he = byId("cf-sec-high-el");
+    if (he) he.checked = false;
+  }
+  state.cfSecShowAll = false;
+  if (snapshot) renderConfluence();
+});
+
+byId("cf-sec-search")?.addEventListener("input", (e) => {
+  state.cfSecQuery = e.target.value;
+  if (snapshot) renderConfluence();
+});
+
+const cfStkTierBtns = [...document.querySelectorAll("[data-cf-stk-tier]")];
+cfStkTierBtns.forEach((btn) => btn.addEventListener("click", () => {
+  state.cfStkTier = btn.dataset.cfStkTier;
+  state.cfStkShowAll = false;
+  setPressed(cfStkTierBtns, btn);
+  if (snapshot) renderConfluence();
+}));
+
+byId("cf-no-margin-risk")?.addEventListener("change", (e) => {
+  state.cfNoMarginRisk = e.target.checked;
+  state.cfStkShowAll = false;
+  if (snapshot) renderConfluence();
+});
+
+byId("cf-no-fade-risk")?.addEventListener("change", (e) => {
+  state.cfNoFadeRisk = e.target.checked;
+  state.cfStkShowAll = false;
+  if (snapshot) renderConfluence();
+});
+
+byId("cf-stk-search")?.addEventListener("input", (e) => {
+  state.cfStkQuery = e.target.value;
+  if (snapshot) renderConfluence();
+});
+
+byId("cf-qmt-import-btn")?.addEventListener("click", () => byId("qmt-pool-file").click());
+
+byId("cf-blindspot-only")?.addEventListener("change", (e) => {
+  state.cfBlindspotOnly = e.target.checked;
+  state.cfStkShowAll = false;
+  if (snapshot) renderConfluence();
+});
+
+byId("cf-copy-r105-pool")?.addEventListener("click", () => {
+  copyBreakoutText(formatR105PoolText(lastFilteredConfluence), `R10_5 股票池段 (${lastFilteredConfluence.length} 只)`, "cf-copy-status");
+});
+
+byId("cf-copy-r105-sector")?.addEventListener("click", () => {
+  copyBreakoutText(formatR105SectorText(lastFilteredConfluence), `R10_5 板块归属行 (${lastFilteredConfluence.length} 只)`, "cf-copy-status");
+});
+
+byId("cf-copy-bare")?.addEventListener("click", () => {
+  const codes = [...new Set(lastFilteredConfluence.map((r) => String(r.ts_code || "").slice(0, 6)).filter((c) => /^[0-9]{6}$/.test(c)))];
+  copyBreakoutText(codes.join("\n"), `纯6位代码 (${codes.length} 只)`, "cf-copy-status");
 });

@@ -11,10 +11,10 @@
     }
   </script>
   <style>.market-entry body:not(.board-switcher) { visibility: hidden; }</style>
-  <link rel="stylesheet" href="dashboard.css?v=20261227brief">
+  <link rel="stylesheet" href="dashboard.css?v=20261228b">
   <script defer src="freshness.js?v=20261212c"></script>
   <script defer src="watchlist.js?v=20261212c"></script>
-  <script defer src="dashboard.js?v=20261222a"></script>
+  <script defer src="dashboard.js?v=20261228b"></script>
   <script defer src="reader.js?v=20261220b"></script>
 </head>
 <body>
@@ -26,9 +26,11 @@
       </div>
       <nav class="topnav" aria-label="板块导航">
         <a href="#sec-control">总控</a>
+        <a href="#sec-confluence">多方一致</a>
         <a href="#sec-market">指数资金</a>
         <a href="#sec-breadth-margin">NHNL两融</a>
         <a href="#sec-emotion">情绪连板</a>
+        <a href="#sec-main-radar">真主线雷达</a>
         <a href="#sec-boards">板块趋势</a>
         <a href="#sec-themes">题材预判</a>
         <a href="#sec-candidates">隔日候选</a>
@@ -194,6 +196,143 @@
           <div class="main-theme-box" id="sr-conclusion" style="margin-bottom:10px;"></div>
           <div class="style-radar-grid" id="sr-cards"></div>
         </div>
+      </section>
+
+      <!-- 1b. 多方一致验证卡片（市场 · 行业 · 个股三层共振，纯日线回测核验） -->
+      <section id="sec-confluence" class="section panel cf-section" aria-labelledby="cf-title" hidden>
+        <div class="section-heading">
+          <h2 id="cf-title">多方一致验证卡片（市场 · 行业 · 个股三层共振）</h2>
+          <div class="period" id="cf-summary">—</div>
+        </div>
+
+        <!-- 子块 1：市场多方一致诊断（6年检验诚实版） -->
+        <div class="cf-mkt-box" id="cf-mkt-verdict">
+          <div class="cf-mkt-head">
+            <div class="cf-mkt-badges">
+              <span class="badge badge-lg" id="cf-mkt-badge">—</span>
+              <span class="mono-pill" id="cf-mkt-score">—</span>
+              <span class="badge tone-info" id="cf-mkt-mode">—</span>
+            </div>
+            <div class="cf-mkt-action" id="cf-mkt-action">—</div>
+          </div>
+          <div class="cf-mkt-evidence" id="cf-mkt-evidence"></div>
+          <div class="cf-pool-guide" id="cf-pool-guide" hidden></div>
+          <div class="cf-dim-grid" id="cf-mkt-dims"></div>
+          <div class="cf-context-row" id="cf-mkt-context"></div>
+        </div>
+
+        <!-- 子块 2：行业 4 维一致精选（自上而下 + 自下而上） -->
+        <div class="cf-subblock">
+          <div class="section-heading">
+            <h3>行业 4 维一致精选（牛熊动量 · 低波/趋势 · 非过热 · 多头成分聚集）</h3>
+            <div class="period" id="cf-sec-summary">—</div>
+          </div>
+          <div class="controls-bar">
+            <div class="switcher" role="group" aria-label="行业一致分档">
+              <button type="button" data-cf-sec-tier="tier4" aria-pressed="true">仅 4 柱满贯</button>
+              <button type="button" data-cf-sec-tier="tier34" aria-pressed="false">3~4 柱一致</button>
+              <button type="button" data-cf-sec-tier="all" aria-pressed="false">全部展示</button>
+            </div>
+            <div class="filter-inline">
+              <label class="toggle-check"><input type="checkbox" id="cf-sec-high-el"> 仅高弹性(适QMT)</label>
+              <label class="toggle-check"><input type="checkbox" id="cf-sec-low-vol"> 仅低波防御(中线底仓)</label>
+              <input type="search" id="cf-sec-search" class="search-input" placeholder="搜索行业/估值/代表股…">
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="compact-table" aria-label="行业四维一致精选表">
+              <thead>
+                <tr>
+                  <th scope="col">东财行业 / 申万估值</th>
+                  <th scope="col">一致分档 / 4柱核对</th>
+                  <th scope="col">跌日超额 / 20D夏普</th>
+                  <th scope="col">20D波动 / 距MA20</th>
+                  <th scope="col">自下而上多头占比</th>
+                  <th scope="col">弹性定性 / 资金5/60</th>
+                  <th scope="col">核心代表股</th>
+                </tr>
+              </thead>
+              <tbody id="cf-sec-rows"></tbody>
+            </table>
+          </div>
+          <div class="table-footer" id="cf-sec-footer"></div>
+          <div class="cf-avoid-grid" id="cf-avoid-wrap" hidden>
+            <div class="cf-avoid-card cf-avoid-danger">
+              <div class="cf-avoid-head"><strong>☠ 多方一致回避 · 失血破位黑洞板块</strong><span class="cell-sub">资金&lt;0.85x · 20日跌≥6% · 跌日领跌 · 未来2周禁接飞刀</span></div>
+              <div class="cf-avoid-list" id="cf-avoid-blackhole"></div>
+            </div>
+            <div class="cf-avoid-card cf-avoid-warn">
+              <div class="cf-avoid-head"><strong>🔥 短线过热 / 高位拥挤板块</strong><span class="cell-sub">入观察池等回踩，切忌现价追高</span></div>
+              <div class="cf-avoid-list" id="cf-avoid-overheat"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 子块 3：个股 5 柱纯日线一致精选（默认高流动 ≥5亿 · 联动本机 QMT 盲区池） -->
+        <div class="cf-subblock">
+          <div class="section-heading">
+            <h3>个股 5 柱一致精选（纯日线多周期嵌套 · 默认 20 日均额 ≥ 5 亿）</h3>
+            <div class="period" id="cf-stk-summary">—</div>
+          </div>
+          <div class="review-kpis" id="cf-stk-kpis"></div>
+
+          <div class="qmt-bar">
+            <div class="qmt-bar-group">
+              <button type="button" class="expand-btn" id="cf-qmt-import-btn" title="与趋势突破/四红共享同一本机 QMT 池，纯浏览器内存解析绝不上传">导入本地 QMT 池比对盲区</button>
+              <span id="cf-qmt-status" class="cell-sub">未导入 QMT 池（纯本机解析，绝不上传）</span>
+              <label class="toggle-check" id="cf-blindspot-wrap" hidden><input type="checkbox" id="cf-blindspot-only"> 仅看 QMT 池外盲区</label>
+            </div>
+            <div class="qmt-bar-group">
+              <button type="button" class="expand-btn" id="cf-copy-r105-pool">复制 R10_5 股票池段</button>
+              <button type="button" class="expand-btn" id="cf-copy-r105-sector">复制 R10_5 板块行</button>
+              <button type="button" class="expand-btn" id="cf-copy-bare">复制纯6位代码</button>
+              <span id="cf-copy-status" class="cell-sub"></span>
+            </div>
+          </div>
+
+          <div class="watch-list" id="cf-top-industries" style="margin-bottom:10px;"></div>
+
+          <div class="controls-bar">
+            <div class="switcher" role="group" aria-label="个股一致分档">
+              <button type="button" data-cf-stk-tier="inst" aria-pressed="true">高流动精选(≥5亿)</button>
+              <button type="button" data-cf-stk-tier="tier5" aria-pressed="false">仅 5 柱满贯</button>
+              <button type="button" data-cf-stk-tier="pullback" aria-pressed="false">仅回踩/蓄势共振</button>
+              <button type="button" data-cf-stk-tier="all" aria-pressed="false">含中小盘(2~5亿)</button>
+            </div>
+            <div class="filter-inline">
+              <label class="toggle-check"><input type="checkbox" id="cf-no-margin-risk" checked> 过滤两融高风险</label>
+              <label class="toggle-check"><input type="checkbox" id="cf-no-fade-risk" checked> 过滤长上影回落(≥4%)</label>
+              <input type="search" id="cf-stk-search" class="search-input" placeholder="搜索代码/名称/行业/交集标签…">
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="compact-table" aria-label="个股五柱多方一致精选表">
+              <thead>
+                <tr>
+                  <th scope="col">股票 / 所属行业</th>
+                  <th scope="col">分档 / 5柱核对</th>
+                  <th scope="col">收盘 / 当日 / 20日均额</th>
+                  <th scope="col">距MA20 / 量比</th>
+                  <th scope="col">抗跌命中 / RS60 / ATR13%</th>
+                  <th scope="col">看板多源交集</th>
+                  <th scope="col">实盘执行与风控提示</th>
+                </tr>
+              </thead>
+              <tbody id="cf-stk-rows"></tbody>
+            </table>
+          </div>
+          <div class="table-footer" id="cf-stk-footer"></div>
+          <div class="cf-avoid-card cf-avoid-warn" id="cf-hot-traps-wrap" hidden style="margin-top:10px;">
+            <div class="cf-avoid-head"><strong>⚠ 热门股过热 / 长上影出货排雷</strong><span class="cell-sub">看板虽上榜但日乖离&gt;10%或当日冲高回落≥4.5%（QMT 5m实证熊市20D均亏-9.2%），等回踩勿现价追</span></div>
+            <div class="cf-avoid-list" id="cf-hot-traps"></div>
+          </div>
+        </div>
+
+        <details class="leader-method" id="cf-method-box">
+          <summary>实证检验口径与诚实边界（6 年市场 / 东财行业 / 全 A 5,034 股三半年度 / QMT 5m 执行）</summary>
+          <ul class="compact-list" id="cf-method-list"></ul>
+        </details>
       </section>
 
       <!-- 2. 宽基指数与全市场资金 -->
@@ -387,6 +526,56 @@
             </div>
           </div>
         </div>
+      </section>
+
+      <!-- 4b. 全市场东财真主线双雷达（牛熊自适应 · 65日增量缓存） -->
+      <section id="sec-main-radar" class="section panel" aria-labelledby="mtr-title" hidden>
+        <div class="section-heading">
+          <h2 id="mtr-title">真主线双雷达（东财全市场行业+概念 · 牛熊自适应）</h2>
+          <div class="period" id="mtr-summary"></div>
+        </div>
+        <div id="mtr-regime-bar" class="mtr-regime-bar"></div>
+        <div class="controls-bar">
+          <div class="switcher" role="group" aria-label="真主线雷达视角">
+            <button type="button" data-mtr-tab="bear_resilience" aria-pressed="true">跌日抗跌 Top</button>
+            <button type="button" data-mtr-tab="wave2_golden" aria-pressed="false">二波黄金区</button>
+            <button type="button" data-mtr-tab="bull_sharpe" aria-pressed="false">20D夏普主线</button>
+            <button type="button" data-mtr-tab="overheat_warn" aria-pressed="false">过热追高预警</button>
+            <button type="button" data-mtr-tab="all" aria-pressed="false">全部板块</button>
+          </div>
+          <div class="switcher" role="group" aria-label="板块类型筛选">
+            <button type="button" data-mtr-kind="all" aria-pressed="true">全部</button>
+            <button type="button" data-mtr-kind="行业" aria-pressed="false">仅行业</button>
+            <button type="button" data-mtr-kind="概念" aria-pressed="false">仅概念</button>
+          </div>
+          <div class="filter-inline">
+            <label class="toggle-check"><input type="checkbox" id="mtr-high-el-only"> 仅高弹性(ATR≥4.5%·适QMT)</label>
+            <label class="toggle-check"><input type="checkbox" id="mtr-no-bleed"> 过滤失血(&lt;0.9x)</label>
+            <input type="search" id="mtr-search" class="search-input" placeholder="全样本搜索板块/代码/代表股…">
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="compact-table" aria-label="东财全市场真主线双雷达">
+            <thead>
+              <tr>
+                <th scope="col">板块（类别 / 雷达标签）</th>
+                <th scope="col">弹性（中位ATR / QMT股）</th>
+                <th scope="col">跌日超额%</th>
+                <th scope="col">20D夏普</th>
+                <th scope="col">资金5/60</th>
+                <th scope="col">距MA20</th>
+                <th scope="col">当日</th>
+                <th scope="col">20日</th>
+                <th scope="col">60日</th>
+                <th scope="col">5日净流(亿)</th>
+                <th scope="col">高弹性核心代表股（额≥5亿·ATR≥4.5%）</th>
+              </tr>
+            </thead>
+            <tbody id="mtr-rows"></tbody>
+          </table>
+        </div>
+        <div class="table-footer" id="mtr-footer"></div>
+        <p class="method">牛熊切换严格对齐 A4 锚（上证/创指任一 MA20 &lt; MA60 进入熊/震荡抗跌模式，双指均 ≥ MA60 进入牛市动量模式）。跌日抗跌 = 近 20 日大盘下跌日平均超额；二波黄金区 = 中期强(40/60D前30%或MA20&gt;MA60) + 资金份额5/60≥0.90 + 距MA20≤6%；高弹性定性 = 成分中位 ATR13% ≥ 4.5% 或达标股 ≥ 5 只。私有 QMT 盲区扩池请本地运行 <code>scripts/qmt_pool_sync.py --include-radar</code>。</p>
       </section>
 
       <!-- 5. 东方财富板块趋势引擎 (行业 / 概念) -->

@@ -18,15 +18,17 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 try:
-    from scripts import analytics, analytics_extra, brief_feeds, cache_store, closing, daily_leaders, export_excel, price_signals, publication, review_history
+    from scripts import analytics, analytics_extra, brief_feeds, cache_store, closing, confluence, daily_leaders, export_excel, main_theme_radar, price_signals, publication, review_history
 except ImportError:
     import analytics
     import analytics_extra
     import brief_feeds
     import closing
     import cache_store
+    import confluence
     import daily_leaders
     import export_excel
+    import main_theme_radar
     import price_signals
     import publication
     import review_history
@@ -35,7 +37,8 @@ except ImportError:
 API_URL = "https://api.tushare.pro"
 SHANGHAI = timezone(timedelta(hours=8))
 WINDOW = 20
-INDEX_LOOKBACK = 45
+INDEX_LOOKBACK = 65
+DC_RADAR_LOOKBACK = 65
 NHNL_LOOKBACK = 270  # 250-day NHNL window + 20 display sessions
 SCHEMA_VERSION = 6
 OUTPUT = Path(__file__).resolve().parents[1] / "site" / "data" / "snapshot.json"
@@ -495,6 +498,7 @@ def build_snapshot(
 
 
 def _pack_daily_ohlc(stocks: list[dict]) -> dict[str, list[float]]:
+    """Pack daily rows as {ts_code: [o, h, l, c, pc, pct, amt, vol]} (8 floats; backward-compatible with >=7)."""
     out: dict[str, list[float]] = {}
     for r in stocks:
         code = str(r.get("ts_code") or "").strip()
@@ -507,8 +511,42 @@ def _pack_daily_ohlc(stocks: list[dict]) -> dict[str, list[float]]:
         pc = analytics.opt_float(r.get("pre_close")) or 0.0
         pct = analytics.opt_float(r.get("pct_chg")) or 0.0
         amt = analytics.opt_float(r.get("amount")) or 0.0
-        out[code] = [round(o, 3), round(h, 3), round(lo, 3), round(c, 3), round(pc, 3), round(pct, 2), round(amt, 2)]
+        vol = analytics.opt_float(r.get("vol")) or 0.0
+        out[code] = [round(o, 3), round(h, 3), round(lo, 3), round(c, 3), round(pc, 3), round(pct, 2), round(amt, 2), round(vol, 2)]
     return out
+
+
+def _market_summary_from_packed(day: str, packed: dict[str, list[float]]) -> dict:
+    changes = [float(v[5]) for v in packed.values()]
+    turnover = sum(float(v[6]) for v in packed.values()) / 100_000
+    if not changes or not all(map(math.isfinite, changes)) or not math.isfinite(turnover) or turnover <= 0:
+        raise ValueError(f"daily {day} 缓存行情金额或涨跌幅无效")
+    return {
+        "date": analytics.iso_date(day),
+        "up": sum(value > 0 for value in changes),
+        "down": sum(value < 0 for value in changes),
+        "flat": sum(value == 0 for value in changes),
+        "turnover_yi": round(turnover, 2),
+    }
+
+
+def _board_daily_from_packed(packed: dict[str, list[float]], names: dict[str, str]) -> dict[str, dict]:
+    result: dict[str, dict] = {}
+    for code, vals in packed.items():
+        if code not in names or len(vals) < 5:
+            continue
+        close, change, amount, tr, vol = float(vals[0]), float(vals[1]), float(vals[2]), float(vals[3]), float(vals[4])
+        if change < -100 or close <= 0:
+            continue
+        result[code] = {
+            "name": names[code],
+            "pct_change": change,
+            "close": close,
+            "vol": vol,
+            "amount": amount,
+            "turnover_rate": tr,
+        }
+    return result
 
 
 def _pack_margin_detail(rows: list[dict]) -> dict[str, list[float | None]]:
@@ -528,6 +566,67 @@ def _pack_margin_detail(rows: list[dict]) -> dict[str, list[float | None]]:
             analytics.opt_float(r.get("rzrqye")),
         ]
     return out
+
+
+def _pack_dc_daily(quotes: list[dict]) -> dict[str, list[float]]:
+    """Pack dc_daily rows as {ts_code: [close, pct_change, amount, turnover_rate, vol]} (5 floats; backward-compatible)."""
+    out: dict[str, list[float]] = {}
+    for r in quotes:
+        code = str(r.get("ts_code") or "").strip()
+        c = analytics.opt_float(r.get("close"))
+        if not code or c is None or c <= 0.0:
+            continue
+        pct = analytics.opt_float(r.get("pct_change")) or 0.0
+        amt = analytics.opt_float(r.get("amount")) or 0.0
+        tr = analytics.opt_float(r.get("turnover_rate")) or 0.0
+        vol = analytics.opt_float(r.get("vol")) or 0.0
+        out[code] = [round(c, 3), round(pct, 2), round(amt, 2), round(tr, 2), round(vol, 2)]
+    return out
+
+
+def _collect_dc_daily_65(
+    token: str,
+    radar_days: list[str],
+    recent_dc_by_day: dict[str, dict[str, list[float]]],
+) -> dict[str, dict[str, list[float]]]:
+    """Assemble 65 trading days of Eastmoney dc_daily using incremental per-day gzip cache."""
+    dc_by_day: dict[str, dict[str, list[float]]] = dict(recent_dc_by_day)
+    for d, packed in recent_dc_by_day.items():
+        cache_store.save_dc_daily_day(d, packed)
+
+    missing: list[str] = []
+    for d in radar_days:
+        if d in dc_by_day:
+            continue
+        cached = cache_store.load_dc_daily_day(d)
+        if cached:
+            dc_by_day[d] = cached
+        else:
+            missing.append(d)
+
+    if missing:
+        print(f"真主线双雷达 dc_daily 历史补拉：缺失 {len(missing)}/{len(radar_days)} 个交易日…", flush=True)
+        fields = "ts_code,trade_date,close,vol,amount,pct_change,turnover_rate"
+
+        def _fetch_dc_day(day: str) -> tuple[str, dict[str, list[float]]]:
+            rows = query(token, "dc_daily", fields, trade_date=day)
+            require_day(rows, "dc_daily", day, "ts_code")
+            packed = _pack_dc_daily(rows)
+            cache_store.save_dc_daily_day(day, packed)
+            return day, packed
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            done_n = 0
+            for d, packed in pool.map(_fetch_dc_day, missing):
+                dc_by_day[d] = packed
+                done_n += 1
+                if done_n % 20 == 0 or done_n == len(missing):
+                    print(f"  dc_daily 历史进度：{done_n}/{len(missing)}", flush=True)
+    else:
+        print(f"真主线双雷达 dc_daily 命中缓存：{len(radar_days)}/{len(radar_days)} 日", flush=True)
+
+    cache_store.prune_dc_daily_days(set(radar_days))
+    return dc_by_day
 
 
 def _collect_daily_270(
@@ -552,7 +651,7 @@ def _collect_daily_270(
 
     if missing:
         print(f"NHNL 历史日线冷启补拉：缺失 {len(missing)}/{len(nhnl_days)} 个交易日…", flush=True)
-        fields = "ts_code,trade_date,open,high,low,close,pre_close,pct_chg,amount"
+        fields = "ts_code,trade_date,open,high,low,close,pre_close,pct_chg,amount,vol"
 
         def _fetch_hist_day(day: str) -> tuple[str, dict[str, list[float]]]:
             rows = query(token, "daily", fields, trade_date=day)
@@ -681,12 +780,18 @@ def load_up_limits(token, day, read=query):
     return {r["ts_code"]: analytics.opt_float(r["up_limit"]) for r in rows}
 
 
-def load_leader_inputs(token, day, index_rows, read=query, *, upper_limits=None):
+def load_leader_inputs(token, day, index_rows, read=query, *, upper_limits=None, all_board_members=None):
     """Combine dated DC membership pages, then refill missing or truncated concepts by code."""
     boards = {r["ts_code"]: r for r in index_rows
               if r["idx_type"] == "概念板块" and daily_leaders.is_topic(r["name"])}
     if not boards:
         raise ValueError(f"dc_index {day} 无概念")
+    all_boards_meta = {
+        r["ts_code"]: r for r in index_rows
+        if r.get("idx_type") == "行业板块"
+        or (r.get("idx_type") == "概念板块" and daily_leaders.is_topic(str(r.get("name") or "")))
+    } if all_board_members is not None else {}
+    all_seen: dict[str, dict[str, str]] = {k: {} for k in all_boards_meta}
     limits = load_up_limits(token, day, read) if upper_limits is None else upper_limits
     concepts = {k: {"name": r["name"], "members": {}} for k, r in boards.items()}
 
@@ -703,8 +808,11 @@ def load_leader_inputs(token, day, index_rows, read=query, *, upper_limits=None)
         if not page and not offset:
             raise ValueError(f"dc_member {day} 无成分")
         for r in page:
-            if r["ts_code"] in concepts:
-                concepts[r["ts_code"]]["members"][r["con_code"]] = r["name"]
+            tc = r["ts_code"]
+            if tc in concepts:
+                concepts[tc]["members"][r["con_code"]] = r["name"]
+            if tc in all_seen:
+                all_seen[tc][r["con_code"]] = r["name"]
         if len(page) < 8000:
             last = None
             break
@@ -718,12 +826,21 @@ def load_leader_inputs(token, day, index_rows, read=query, *, upper_limits=None)
     def refill(code):
         rows = fetch(ts_code=code)
         concepts[code]["members"] = {r["con_code"]: r["name"] for r in rows if r["ts_code"] == code}
+        if code in all_seen:
+            all_seen[code] = dict(concepts[code]["members"])
         if incomplete(code):
             raise ValueError(f"dc_member {day} {code} 成分不足")
 
     missing = [code for code in boards if code == last or incomplete(code)]
     with ThreadPoolExecutor(max_workers=3) as pool:
         list(pool.map(refill, missing))
+
+    if all_board_members is not None:
+        # Zero extra API calls here: harvest every 行业/概念 board already captured in the sweep & concept refills.
+        # Any unmapped active radar 行业 boards are selectively filled & cached in step 14.
+        for code, mmap in all_seen.items():
+            if mmap:
+                all_board_members[code] = sorted(mmap.keys())
     return concepts, limits
 
 
@@ -843,49 +960,94 @@ def collect(token: str, nhnl_days: list[str], leader_history=None, brief_history
         ind_mf_5d[kind] = {k: round(v, 2) for k, v in sum5_map.items()}
     print(f"资金流已拉取：大盘 {len(mkt_moneyflow)} 日 · 行业 {len(ind_mf_latest['行业'])} · 概念 {len(ind_mf_latest['概念'])}", flush=True)
 
-    # 5. Daily A-share market + DC board daily + DC concept themes (20 trading days, 3-worker pool)
+    # 5. Daily A-share market + DC board daily + DC concept themes (20 trading days; reuse cache for completed prior days!)
     dc_daily_fields = "ts_code,trade_date,close,vol,amount,pct_change,turnover_rate"
     dc_concept_fields = "theme_code,trade_date,name,pct_change,hot,sort,strength,z_t_num,main_change,lead_stock,lead_stock_pct_change"
 
     def _fetch_one_day(day: str):
-        stocks = query(token, "daily", "ts_code,trade_date,open,high,low,close,pre_close,pct_chg,amount,vol", trade_date=day)
-        require_day(stocks, "daily", day, "ts_code")
-        if len(stocks) >= 6000:
-            raise ValueError(f"daily {day} 可能已达到单次返回上限，无法确认全市场覆盖")
-        stock_map = {
-            r["ts_code"]: {"pct_chg": float(r["pct_chg"]), "amount": float(r["amount"]),
-                           "close": float(r["close"]), "vol": float(r["vol"])}
-            for r in stocks
-        }
-        packed_ohlc = _pack_daily_ohlc(stocks)
+        is_latest = (day == latest_day)
+        hit_parts = 0
 
-        quotes = query(token, "dc_daily", dc_daily_fields, trade_date=day)
-        require_day(quotes, "dc_daily", day, "ts_code")
-        if len(quotes) >= 1950:
-            raise ValueError(f"dc_daily {day} 接近单次 2000 条上限，请拆分类别查询")
-        boards_day = {kind: board_daily_day(quotes, names) for kind, names in board_names.items()}
+        # 5a. A-share daily OHLCV (reuse .cache/daily if completed prior day has full 8-float [o,h,l,c,pc,pct,amt,vol])
+        cached_ohlc = None if is_latest else cache_store.load_daily_day(day)
+        if cached_ohlc and len(cached_ohlc) >= 3000 and all(len(v) >= 8 for v in cached_ohlc.values()):
+            packed_ohlc = cached_ohlc
+            m_sum = _market_summary_from_packed(day, packed_ohlc)
+            stock_map = {
+                code: {"pct_chg": float(v[5]), "amount": float(v[6]), "close": float(v[3]), "vol": float(v[7])}
+                for code, v in packed_ohlc.items()
+            }
+            stock_n = len(packed_ohlc)
+            hit_parts += 1
+        else:
+            stocks = query(token, "daily", "ts_code,trade_date,open,high,low,close,pre_close,pct_chg,amount,vol", trade_date=day)
+            require_day(stocks, "daily", day, "ts_code")
+            if len(stocks) >= 6000:
+                raise ValueError(f"daily {day} 可能已达到单次返回上限，无法确认全市场覆盖")
+            stock_map = {
+                r["ts_code"]: {"pct_chg": float(r["pct_chg"]), "amount": float(r["amount"]),
+                               "close": float(r["close"]), "vol": float(r["vol"])}
+                for r in stocks
+            }
+            packed_ohlc = _pack_daily_ohlc(stocks)
+            m_sum = market_summary(day, stocks)
+            stock_n = len(stocks)
+            cache_store.save_daily_day(day, packed_ohlc)
 
-        themes = query(token, "dc_concept", dc_concept_fields, trade_date=day)
-        require_day(themes, "dc_concept", day, "theme_code")
-        return day, market_summary(day, stocks), stock_map, packed_ohlc, boards_day, theme_day(themes), len(stocks)
+        # 5b. Eastmoney dc_daily (reuse .cache/dc_daily if completed prior day has full 5-float [c,pct,amt,tr,vol])
+        cached_dc = None if is_latest else cache_store.load_dc_daily_day(day)
+        if cached_dc and len(cached_dc) >= 500 and all(len(v) >= 5 for v in cached_dc.values()):
+            packed_dc = cached_dc
+            boards_day = {kind: _board_daily_from_packed(packed_dc, names) for kind, names in board_names.items()}
+            hit_parts += 1
+        else:
+            quotes = query(token, "dc_daily", dc_daily_fields, trade_date=day)
+            require_day(quotes, "dc_daily", day, "ts_code")
+            if len(quotes) >= 1950:
+                raise ValueError(f"dc_daily {day} 接近单次 2000 条上限，请拆分类别查询")
+            boards_day = {kind: board_daily_day(quotes, names) for kind, names in board_names.items()}
+            packed_dc = _pack_dc_daily(quotes)
+            cache_store.save_dc_daily_day(day, packed_dc)
+
+        # 5c. Eastmoney dc_concept themes (reuse .cache/dc_concept for completed prior days)
+        cached_thm = None if is_latest else cache_store.load_dc_concept_day(day)
+        if cached_thm and len(cached_thm) >= 200:
+            t_day = cached_thm
+            hit_parts += 1
+        else:
+            themes = query(token, "dc_concept", dc_concept_fields, trade_date=day)
+            require_day(themes, "dc_concept", day, "theme_code")
+            t_day = theme_day(themes)
+            cache_store.save_dc_concept_day(day, t_day)
+
+        return day, m_sum, stock_map, packed_ohlc, boards_day, packed_dc, t_day, stock_n, (hit_parts == 3)
 
     market_by_day: dict[str, dict] = {}
     daily_stock_history: dict[str, dict[str, dict]] = {}
     recent_ohlc_by_day: dict[str, dict[str, list[float]]] = {}
     boards_by_day: dict[str, dict[str, dict[str, dict]]] = {}
+    recent_dc_by_day: dict[str, dict[str, list[float]]] = {}
     themes_by_day: dict[str, dict[str, dict]] = {}
+    cached_full_days = 0
     with ThreadPoolExecutor(max_workers=3) as pool:
-        for day, m_sum, s_map, packed_ohlc, b_day, t_day, stock_n in pool.map(_fetch_one_day, days):
+        for day, m_sum, s_map, packed_ohlc, b_day, p_dc, t_day, stock_n, full_cached in pool.map(_fetch_one_day, days):
             market_by_day[day] = m_sum
             daily_stock_history[day] = s_map
             recent_ohlc_by_day[day] = packed_ohlc
             boards_by_day[day] = b_day
+            recent_dc_by_day[day] = p_dc
             themes_by_day[day] = t_day
-            print(
-                f"{day} 市场 {stock_n} 只 · 行业 {len(b_day['行业'])} · "
-                f"概念 {len(b_day['概念'])} · 题材 {len(t_day)}",
-                flush=True,
-            )
+            if full_cached:
+                cached_full_days += 1
+            else:
+                print(
+                    f"{day} 实时拉取：市场 {stock_n} 只 · 行业 {len(b_day['行业'])} · "
+                    f"概念 {len(b_day['概念'])} · 题材 {len(t_day)}",
+                    flush=True,
+                )
+    if cached_full_days:
+        print(f"近 {len(days)} 日行情/板块/题材已就绪：历史缓存秒读 {cached_full_days}/{len(days)} 日，仅实时拉取 {len(days) - cached_full_days} 日", flush=True)
+    cache_store.prune_dc_concept_days(set(days))
 
     stock_counts = [s["up"] + s["down"] + s["flat"] for s in market_by_day.values()]
     if min(stock_counts) < median(stock_counts) * 0.8:
@@ -1302,10 +1464,14 @@ def collect(token: str, nhnl_days: list[str], leader_history=None, brief_history
 
     # Keep these descriptive associations out of candidate construction and style gates.
     concepts = {}
+    latest_board_members: dict[str, list[str]] = {}
     def inputs(day):
         rows = index_rows if day == latest_day else query(token, "dc_index", dc_index_fields, trade_date=day)
         require_day(rows, "dc_index", day, "ts_code")
-        result = load_leader_inputs(token, day, rows, upper_limits=upper_limits.get(day))
+        result = load_leader_inputs(
+            token, day, rows, upper_limits=upper_limits.get(day),
+            all_board_members=(latest_board_members if day == latest_day else None),
+        )
         if day == latest_day:
             concepts.update(result[0])
         return result
@@ -1315,6 +1481,95 @@ def collect(token: str, nhnl_days: list[str], leader_history=None, brief_history
         print(f"当日主线已评分 {snapshot['daily_leaders']['ranked_count']} 个概念", flush=True)
     except ValueError as error:
         print(f"当日主线数据不足，保留其他看板模块：{error}", flush=True)
+
+    # 14. Full-Market Eastmoney Dual-Regime Main-Theme Radar (65D cached dc_daily + latest dc_member + 270D OHLCV)
+    prior_cached_m = cache_store.load_latest_dc_member()
+    if prior_cached_m and prior_cached_m.get("members"):
+        # Carry forward previously cached 行业/概念 memberships for boards beyond the 100k paginated sweep
+        for bcode, mlist in prior_cached_m["members"].items():
+            if bcode not in latest_board_members and mlist:
+                latest_board_members[bcode] = mlist
+    radar_days = nhnl_days[-DC_RADAR_LOOKBACK:]
+    dc_daily_65 = _collect_dc_daily_65(token, radar_days, recent_dc_by_day)
+    radar_payload = main_theme_radar.build_main_theme_radar(
+        radar_days=radar_days,
+        dc_daily_by_day=dc_daily_65,
+        index_meta=index_meta,
+        index_series=index_series,
+        daily_ohlc_by_day=daily_ohlc_270,
+        stock_basic_map=stock_basic_map,
+        board_members_map=latest_board_members,
+        moneyflow_latest=ind_mf_latest,
+        moneyflow_5d_yi=ind_mf_5d,
+        all_days_270=nhnl_days,
+    )
+    # Selectively fetch dc_member ONLY for active radar boards still lacking members (typically 0~30 boards on cold start, ~0/day warm)
+    unmapped_active = [
+        r["ts_code"] for r in radar_payload["items"]
+        if r["member_count"] == 0 and (
+            r["is_bear_resilience"] or r["is_wave2_golden"] or r["is_bull_sharpe"] or r["is_overheat"]
+        )
+    ]
+    if unmapped_active:
+        print(f"真主线双雷达按需补拉活跃板块成分：{len(unmapped_active)} 个…", flush=True)
+        def _fetch_board_mem(bcode: str) -> tuple[str, list[str]]:
+            try:
+                rows = query(token, "dc_member", "trade_date,ts_code,con_code,name", trade_date=latest_day, ts_code=bcode, limit=2000)
+                return bcode, sorted({str(r["con_code"]) for r in rows if r.get("con_code")})
+            except ValueError:
+                return bcode, []
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            for bcode, mlist in pool.map(_fetch_board_mem, unmapped_active):
+                if mlist:
+                    latest_board_members[bcode] = mlist
+        radar_payload = main_theme_radar.build_main_theme_radar(
+            radar_days=radar_days,
+            dc_daily_by_day=dc_daily_65,
+            index_meta=index_meta,
+            index_series=index_series,
+            daily_ohlc_by_day=daily_ohlc_270,
+            stock_basic_map=stock_basic_map,
+            board_members_map=latest_board_members,
+            moneyflow_latest=ind_mf_latest,
+            moneyflow_5d_yi=ind_mf_5d,
+            all_days_270=nhnl_days,
+        )
+    if latest_board_members:
+        member_names = {
+            c: str((stock_basic_map.get(c) or {}).get("name") or "").strip()
+            for mlist in latest_board_members.values()
+            for c in mlist
+            if (stock_basic_map.get(c) or {}).get("name")
+        }
+        cache_store.save_dc_member_day(latest_day, latest_board_members, stock_names=member_names)
+        cache_store.prune_dc_member_days({latest_day})
+    snapshot["main_theme_radar"] = radar_payload
+    mtr_s = snapshot["main_theme_radar"]["summary"]
+    mtr_r = snapshot["main_theme_radar"]["regime"]
+    print(
+        f"真主线双雷达：{mtr_r['mode']} · 覆盖 {mtr_s['total']} 板块（行业 {mtr_s.get('industry_count', 0)} / 概念 {mtr_s.get('concept_count', 0)}，"
+        f"历史 {mtr_s['history_days']} 日）· 跌日抗跌 {mtr_s.get('bear_resilience_count', 0)} · "
+        f"二波黄金区 {mtr_s.get('wave2_golden_count', 0)} · 20D夏普强 {mtr_s.get('bull_sharpe_count', 0)} · 过热预警 {mtr_s.get('overheat_count', 0)}",
+        flush=True,
+    )
+    snapshot["confluence"] = confluence.build_confluence(
+        snapshot=snapshot,
+        all_days=nhnl_days,
+        daily_ohlc_by_day=daily_ohlc_270,
+        dc_daily_by_day=dc_daily_65,
+        board_members_map=latest_board_members,
+        stock_basic_map=stock_basic_map,
+        index_series={**index_series, "000300.SH": hs300_series},
+    )
+    cf_m = snapshot["confluence"]["market"]
+    cf_sec = snapshot["confluence"]["sectors"]["summary"]
+    cf_stk = snapshot["confluence"]["stocks"]["summary"]
+    print(
+        f"多方一致验证：{cf_m['label']}({cf_m['score']:+d}) · "
+        f"行业 4柱满贯 {cf_sec['tier4_count']} / 3柱准一致 {cf_sec['tier3_count']} · "
+        f"个股 5柱满贯 {cf_stk['tier5_count']} / 回踩共振 {cf_stk['pullback_count']} / 4柱强一致 {cf_stk['tier4_count']}（≥5亿）",
+        flush=True,
+    )
     brief_quotes = daily_stock_history.copy()
     def read_quotes(day):
         rows = query(token, "daily", "ts_code,trade_date,close,pct_chg,amount,vol", trade_date=day)
@@ -1406,7 +1661,8 @@ def main() -> None:
         return
     if (current == latest and existing.get("schema_version") == SCHEMA_VERSION and
             "trend_breakout" in existing and "four_red" in existing and "daily_leaders" in existing and
-            "closing" in existing and "price_signals" in existing and not existing["price_signals"]["steady"]["missing_limit_days"] and
+            "main_theme_radar" in existing and "confluence" in existing and "closing" in existing and
+            "price_signals" in existing and not existing["price_signals"]["steady"]["missing_limit_days"] and
             (archive_dir / archive_name).is_file() and publication.complete(OUTPUT.parent, existing)):
         generated = datetime.fromisoformat(existing["generated_at"])
         late_cutoff = datetime.fromisoformat(latest + "T21:13:00+08:00")

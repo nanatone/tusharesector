@@ -2332,7 +2332,7 @@ def build_trend_breakout_radar(
         highs = [float(r[1]) for r in series]
         lows = [float(r[2]) for r in series]
         amts = [float(r[6]) for r in series]
-        o, h, l, c, pc, pct, amt_qian = (float(x) for x in series[-1])
+        o, h, l, c, pc, pct, amt_qian = (float(x) for x in series[-1][:7])
 
         ma20 = sum(closes[-20:]) / 20.0
         ma60 = sum(closes[-60:]) / 60.0
